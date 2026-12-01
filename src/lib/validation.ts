@@ -17,3 +17,6 @@ export function isHalifaxLocation(lat: number, lng: number): boolean {
     lng <= HRM_BOUNDS.lngMax
   );
 }
+
+/** Shown whenever a photo is refused because it was taken outside the service area. */
+export const OUTSIDE_SERVICE_AREA_MESSAGE = "Location is outside the Halifax Regional Municipality area.";

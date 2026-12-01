@@ -8,8 +8,9 @@ import { buildPrompt, fetchFewShotExamples } from "@/lib/training-examples";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
 
 // ─── Re-read a pending submission's photo on the server ───────────────────────
-// Replaces the browser-supplied extracted_data with a fresh server-side
-// extraction in the current rule format. Only pending submissions change.
+// Replaces the stored extracted_data with a fresh server-side extraction in
+// the current rule format. Useful for submissions saved before the server did
+// the extraction itself. Only pending submissions change.
 
 export async function POST(
   request: NextRequest,

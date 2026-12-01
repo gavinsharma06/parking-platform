@@ -54,8 +54,9 @@ export async function PATCH(
   const notes = typeof body.reviewer_notes === "string" ? body.reviewer_notes.trim() || null : null;
   const supabase = createServiceRoleClient();
 
-  // extracted_data is written by the submitter's browser, so check its shape
-  // before the rules can be published. A missing row falls through to the 409.
+  // The server writes extracted_data now, but rows submitted before that change
+  // were written by the submitter's browser, so check its shape before the
+  // rules can be published. A missing row falls through to the 409.
   if (action === "approve") {
     const { data: submission, error: lookupError } = await supabase
       .from("sign_submissions")
