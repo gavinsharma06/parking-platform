@@ -5,6 +5,13 @@ import { SubmissionError, submitSign } from "@/lib/submissions";
 import { RULE_TYPE_COLOR, RULE_TYPE_LABEL, formatTimeWindow, formatDays } from "@/lib/parking-rules";
 import type { ExtractedParkingData, ParkingRule } from "@/lib/parking-rules";
 import { captureVideoFrame, CAPTURE_JPEG_QUALITY, CAPTURE_MIME_TYPE } from "@/lib/capture";
+import {
+  describeAccuracy,
+  isPoorAccuracy,
+  LocationError,
+  startLocationWatch,
+} from "@/lib/geolocation";
+import type { LocationFix, LocationWatch } from "@/lib/geolocation";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -21,9 +28,12 @@ interface Photo {
   base64: string;
 }
 
-interface Location {
-  lat: number;
-  lng: number;
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function locationErrorMessage(e: unknown): string {
+  return e instanceof LocationError && e.reason === "denied"
+    ? "Location permission denied. We need your position to pin the sign. Allow location access and try again."
+    : "Could not get your location. Make sure location services are enabled, then try again.";
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -31,18 +41,24 @@ interface Location {
 export default function SignCapture() {
   const videoRef  = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const watchRef  = useRef<LocationWatch | null>(null);
 
   const [status,    setStatus]    = useState<Status>("idle");
   const [photo,     setPhoto]     = useState<Photo | null>(null);
-  const [location,  setLocation]  = useState<Location | null>(null);
+  const [location,  setLocation]  = useState<LocationFix | null>(null);
   const [extracted, setExtracted] = useState<ExtractedParkingData | null>(null);
   const [error,     setError]     = useState<string | null>(null);
 
-  useEffect(() => () => stopStream(), []);
+  useEffect(() => () => { stopStream(); stopLocationWatch(); }, []);
 
   function stopStream() {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+  }
+
+  function stopLocationWatch() {
+    watchRef.current?.stop();
+    watchRef.current = null;
   }
 
   // ── Step 1: open camera ───────────────────────────────────────────────────
@@ -60,6 +76,10 @@ export default function SignCapture() {
       });
       streamRef.current = stream;
       if (videoRef.current) videoRef.current.srcObject = stream;
+
+      // Start the GPS now so it has settled by the time the photo is taken.
+      stopLocationWatch();
+      watchRef.current = startLocationWatch();
     } catch (e) {
       setStatus("idle");
       const name = e instanceof DOMException ? e.name : (e instanceof Error ? e.message : "");
@@ -94,35 +114,47 @@ export default function SignCapture() {
     setStatus("locating");
     setError(null);
 
+    // Use the best reading from while the camera was open, waiting a little
+    // longer if the GPS has not settled yet.
+    const watch = watchRef.current ?? startLocationWatch();
+    watchRef.current = watch;
     try {
-      const pos = await new Promise<GeolocationPosition>((res, rej) =>
-        navigator.geolocation.getCurrentPosition(res, rej, {
-          enableHighAccuracy: true,
-          timeout: 15_000,
-          maximumAge: 0,
-        }),
-      );
-      setLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      setLocation(await watch.settle());
       setStatus("ready");
     } catch (e) {
       URL.revokeObjectURL(previewUrl);
       setPhoto(null);
       setStatus("idle");
-      setError(
-        e instanceof GeolocationPositionError && e.code === 1
-          ? "Location permission denied. We need your position to pin the sign. Allow location access and try again."
-          : "Could not get your location. Make sure location services are enabled, then try again.",
-      );
+      setError(locationErrorMessage(e));
+    } finally {
+      stopLocationWatch();
     }
   }, []);
 
-  // ── Step 3: retake ────────────────────────────────────────────────────────
+  // ── Step 3: retake, or try again for a more accurate location ─────────────
 
   const retake = useCallback(() => {
     if (photo) URL.revokeObjectURL(photo.previewUrl);
     setPhoto(null); setLocation(null); setExtracted(null); setError(null);
     openCamera();
   }, [photo, openCamera]);
+
+  const retryLocation = useCallback(async () => {
+    setError(null);
+    setStatus("locating");
+    stopLocationWatch();
+    const watch = startLocationWatch();
+    watchRef.current = watch;
+    try {
+      setLocation(await watch.settle());
+    } catch (e) {
+      // Keep the photo and the earlier reading; the person can still submit.
+      setError(locationErrorMessage(e));
+    } finally {
+      stopLocationWatch();
+      setStatus("ready");
+    }
+  }, []);
 
   // ── Step 4: submit - the server reads the sign and stores the submission ──
 
@@ -134,8 +166,9 @@ export default function SignCapture() {
     try {
       const rules = await submitSign({
         imageBase64: photo.base64,
-        latitude:    location.lat,
-        longitude:   location.lng,
+        latitude:    location.latitude,
+        longitude:   location.longitude,
+        accuracy:    location.accuracy,
       });
       URL.revokeObjectURL(photo.previewUrl);
       setPhoto(null);
@@ -267,10 +300,30 @@ export default function SignCapture() {
       )}
 
       {/* ── Location confirmation ──────────────────────────────────────────── */}
-      {status === "ready" && location && (
+      {status === "ready" && location && !isPoorAccuracy(location.accuracy) && (
         <p className="text-center text-xs text-green-700">
-          Location captured - {location.lat.toFixed(5)}, {location.lng.toFixed(5)}
+          Location captured, accurate to {describeAccuracy(location.accuracy)}
         </p>
+      )}
+
+      {status === "ready" && location && isPoorAccuracy(location.accuracy) && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <p className="font-semibold">
+            {location.accuracy === null
+              ? "Your phone did not report how accurate this location is."
+              : `Your location is only accurate to ${describeAccuracy(location.accuracy)}.`}
+          </p>
+          <p className="mt-1">
+            The pin may land on the wrong sign. Stand next to the sign under open sky, away from tall
+            buildings, then try again. You can still submit as it is.
+          </p>
+          <button
+            onClick={retryLocation}
+            className="mt-3 rounded-full border border-amber-300 bg-white px-4 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+          >
+            Try location again
+          </button>
+        </div>
       )}
 
       {/* ── Action buttons ─────────────────────────────────────────────────── */}
