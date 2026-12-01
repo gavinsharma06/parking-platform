@@ -136,7 +136,7 @@ describe("generateAnswer - Halifax time", () => {
     const result = generateAnswer([meter], SUMMER_WED_7PM);
 
     expect(result.can_park).toBe(true);
-    expect(result.answer).toContain("Free parking");
+    expect(result.answer).toBe("Yes. Free to park here.");
   });
 
   it("says no during a timed restriction and when it lifts", () => {

@@ -1,4 +1,4 @@
-import { evaluateSpot, formatTime, localClock, timeToMinutes } from "./parking-rules";
+import { evaluateSpot, formatDuration, formatTime, localClock, timeToMinutes } from "./parking-rules";
 import type { LocalClock, ParkingRule } from "./parking-rules";
 
 // ─── Plain-language "Can I park here?" answer ─────────────────────────────────
@@ -8,10 +8,31 @@ export type ParkingAnswer = {
   can_park: boolean | null;
 };
 
-function formatLimit(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h > 0 ? `${h}h` : ""}${m > 0 ? ` ${m}m` : ""}`.trim();
+/**
+ * Answer for a pole where every active prohibition points one way, so the
+ * other side of the sign can still be used.
+ */
+function oneSideBlockedAnswer(
+  side: "left" | "right",
+  blocking: ParkingRule[],
+  nextRestrictionAt: string | null,
+): ParkingAnswer {
+  const blocked = side === "left" ? "← left" : "→ right";
+  const open = side === "left" ? "right" : "left";
+
+  // Say how long it lasts only when that is certain: no rule has hours at
+  // all, or a single rule gives the end time.
+  let duration = "";
+  if (blocking.every((r) => !r.time_window)) duration = " at all times";
+  else if (blocking.length === 1 && blocking[0].time_window) {
+    duration = ` until ${formatTime(blocking[0].time_window.end)}`;
+  }
+
+  const upcoming = nextRestrictionAt ? ` Restrictions begin at ${formatTime(nextRestrictionAt)}.` : "";
+  return {
+    answer: `No parking ${blocked}${duration}. The ${open} side is free to park right now.${upcoming}`,
+    can_park: true,
+  };
 }
 
 /**
@@ -59,14 +80,8 @@ export function generateAnswer(rules: ParkingRule[], now: Date = new Date()): Pa
       if (allDirectional) {
         const leftBlocked  = activeProhibited.some((r) => r.direction === "left");
         const rightBlocked = activeProhibited.some((r) => r.direction === "right");
-        if (leftBlocked && !rightBlocked) {
-          const cleaningNote = nextRestrictionAt ? ` Street cleaning starts at ${formatTime(nextRestrictionAt)}.` : "";
-          return { answer: `No parking ← left (always). The right side is free to park right now.${cleaningNote}`, can_park: true };
-        }
-        if (rightBlocked && !leftBlocked) {
-          const cleaningNote = nextRestrictionAt ? ` Street cleaning starts at ${formatTime(nextRestrictionAt)}.` : "";
-          return { answer: `No parking → right (always). The left side is free to park right now.${cleaningNote}`, can_park: true };
-        }
+        if (leftBlocked && !rightBlocked) return oneSideBlockedAnswer("left", activeProhibited, nextRestrictionAt);
+        if (rightBlocked && !leftBlocked) return oneSideBlockedAnswer("right", activeProhibited, nextRestrictionAt);
       }
 
       const active = status.activeRules.find((r) => r.is_prohibited && r.time_window);
@@ -84,7 +99,7 @@ export function generateAnswer(rules: ParkingRule[], now: Date = new Date()): Pa
       const limit = paid?.time_limit_minutes;
       const end = paid?.time_window?.end;
       let answer = "Yes. Paid parking.";
-      if (limit) answer = `Yes. Paid parking, ${formatLimit(limit)} maximum.`;
+      if (limit) answer = `Yes. Paid parking, ${formatDuration(limit)} maximum.`;
       if (end) answer += ` Meters enforced until ${formatTime(end)}.`;
       return { answer, can_park: true };
     }
@@ -96,10 +111,11 @@ export function generateAnswer(rules: ParkingRule[], now: Date = new Date()): Pa
       return { answer: "No. Accessible parking only. A valid accessibility permit is required.", can_park: false };
 
     case "free": {
-      const limitRule = rules.find((r) => r.time_limit_minutes && !r.is_prohibited);
+      // Only a limit that applies right now. Outside its hours there is none.
+      const limitRule = status.activeRules.find((r) => r.time_limit_minutes && !r.is_prohibited);
       const timeLimit = limitRule?.time_limit_minutes;
       let answer = "Yes. Free to park here.";
-      if (timeLimit) answer = `Yes. Free parking, ${formatLimit(timeLimit)} maximum.`;
+      if (timeLimit) answer = `Yes. Free parking, ${formatDuration(timeLimit)} maximum.`;
       if (nextRestrictionAt) answer += ` Restrictions begin at ${formatTime(nextRestrictionAt)}.`;
       return { answer, can_park: true };
     }
