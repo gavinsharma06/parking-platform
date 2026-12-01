@@ -16,7 +16,15 @@ function fakeClient() {
   return {
     rpc: db.rpc,
     from: (table: string) => {
-      if (table !== "parking_spots") return { insert: db.insert };
+      if (table !== "parking_spots") {
+        return {
+          insert: db.insert,
+          // The approve route checks the stored extraction before reviewing.
+          select: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data: { extracted_data: null }, error: null }) }),
+          }),
+        };
+      }
       return {
         select: () => ({
           eq: () => ({ maybeSingle: async () => ({ data: db.spot, error: db.spotError }) }),
