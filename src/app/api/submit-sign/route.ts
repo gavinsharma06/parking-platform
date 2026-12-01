@@ -3,7 +3,7 @@ import { enforceAiRateLimit, readImageRequest } from "@/lib/ai-guard";
 import { extractParkingData, isGeminiConfigured } from "@/lib/gemini";
 import { readCoordinates, saveSignSubmission } from "@/lib/sign-submissions";
 import { buildPrompt, fetchFewShotExamples } from "@/lib/training-examples";
-import { isHalifaxLocation } from "@/lib/validation";
+import { isHalifaxLocation, OUTSIDE_SERVICE_AREA_MESSAGE } from "@/lib/validation";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
 
 // ─── Manual sign submission ───────────────────────────────────────────────────
@@ -32,10 +32,7 @@ export async function POST(req: NextRequest) {
     );
   }
   if (!isHalifaxLocation(location.latitude, location.longitude)) {
-    return NextResponse.json(
-      { error: "Location is outside the Halifax Regional Municipality area." },
-      { status: 422 },
-    );
+    return NextResponse.json({ error: OUTSIDE_SERVICE_AREA_MESSAGE }, { status: 422 });
   }
 
   // ── Read the sign ──────────────────────────────────────────────────────────

@@ -15,6 +15,7 @@ export function readCoordinates(body: Record<string, unknown>): Coordinates | nu
   const { latitude, longitude } = body;
   if (typeof latitude !== "number" || !Number.isFinite(latitude)) return null;
   if (typeof longitude !== "number" || !Number.isFinite(longitude)) return null;
+  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
   return { latitude, longitude };
 }
 

@@ -118,6 +118,8 @@ describe("sign submission", () => {
     ["no coordinates", { image }],
     ["coordinates sent as text", { image, latitude: "44.6488", longitude: "-63.5752" }],
     ["a missing longitude", { image, latitude: 44.6488 }],
+    ["a latitude that is not on the globe", { image, latitude: 500, longitude: -63.5752 }],
+    ["a longitude that is not on the globe", { image, latitude: 44.6488, longitude: -763.5 }],
     ["a photo that is not a JPEG", { image: "iVBORw0KGgo=", ...halifax }],
     ["no photo", { ...halifax }],
   ])("rejects a body with %s", async (_label, body) => {
@@ -199,9 +201,18 @@ describe("quick check submission", () => {
 
   it.each([
     ["without a location", { image }],
-    ["outside Halifax", { image, ...toronto }],
+    ["with coordinates that are not on the globe", { image, latitude: 500, longitude: -63.5752 }],
   ])("answers %s but stores nothing", async (_label, body) => {
     expect((await check(body)).status).toBe(200);
+    expectNothingStored();
+  });
+
+  it("refuses a location outside Halifax before the sign is read or anything is stored", async () => {
+    const result = await check({ image, ...toronto });
+
+    expect(result.status).toBe(422);
+    expect((await result.json()).error).toContain("outside the Halifax");
+    expect(mocks.extract).not.toHaveBeenCalled();
     expectNothingStored();
   });
 

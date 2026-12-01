@@ -1,4 +1,4 @@
-import { isHalifaxLocation } from "./validation";
+import { isHalifaxLocation, OUTSIDE_SERVICE_AREA_MESSAGE } from "./validation";
 import { parseExtractedParkingData } from "@/lib/parking-rules";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
 
@@ -32,7 +32,7 @@ export async function submitSign({
 }): Promise<ExtractedParkingData | null> {
   // The server checks this too; checking here saves the upload.
   if (!isHalifaxLocation(latitude, longitude)) {
-    throw new SubmissionError("Location is outside the Halifax Regional Municipality area.");
+    throw new SubmissionError(OUTSIDE_SERVICE_AREA_MESSAGE);
   }
 
   const res = await fetch("/api/submit-sign", {

@@ -84,7 +84,14 @@ GEMINI_LIVE_TEST=1 GEMINI_API_KEY=your_key GEMINI_MODEL=new-model npm test -- ge
 
 ### AI endpoint limits
 
-`/api/submit-sign` and `/api/can-i-park` use Upstash for rate limiting and reject oversized images before any AI call. The admin re-analysis route, `/api/admin/submissions/[id]/reanalyse`, uses the same limiter at the admin limits. The app uses the Vercel pair when both values are set. If either value is missing, it checks for the complete `UPSTASH_REDIS_REST_*` pair. Use a token with write access because rate limiting updates Redis counters. The app ignores `KV_REST_API_READ_ONLY_TOKEN`.
+`/api/submit-sign` and `/api/can-i-park` are the only public routes that call the AI model or store photos. Each request passes these gates in order and stops at the first one it fails:
+
+1. **Rate limit** per IP, or per admin, through Upstash
+2. **Size**: caps on the request body and the decoded image, and the image must be a JPEG
+3. **Location**: coordinates must be inside the Halifax Regional Municipality. `/api/submit-sign` requires them. `/api/can-i-park` accepts a request without them, but refuses one from outside the area
+4. The AI call, then storage
+
+The admin re-analysis route, `/api/admin/submissions/[id]/reanalyse`, uses the same limiter at the admin limits. The app uses the Vercel pair when both values are set. If either value is missing, it checks for the complete `UPSTASH_REDIS_REST_*` pair. Use a token with write access because rate limiting updates Redis counters. The app ignores `KV_REST_API_READ_ONLY_TOKEN`.
 
 In production, missing or invalid credentials and Redis connection failures return `503`. Local development and Vercel previews allow requests and log the configuration or connection problem when the limiter is unavailable.
 
@@ -106,6 +113,18 @@ When you add a new variable: add a placeholder line to `.env.example` and update
 The browser never writes to `sign_submissions` or the `parking-signs` bucket. `/submit` sends the photo and coordinates to `/api/submit-sign`. That route applies the rate limit, validates the JPEG, checks that the location is in Halifax, reads the sign with Gemini, then stores the photo and the pending submission with the Supabase service role. The stored rules always come from the server's own reading of the photo, and any `extracted_data` in the request is ignored. If the sign cannot be read, the photo is still saved for review without rules. `/api/can-i-park` saves its checks through the same code.
 
 `SUPABASE_SECRET_KEY` must be set on the server for submissions to be saved. The migration `20261201130000_server_only_sign_submissions.sql` removes the policies that let the public key insert submissions and upload photos. Apply it after the code that uses `/api/submit-sign` is deployed.
+
+### Cost and abuse checklist
+
+These are set in each provider's dashboard, not in code. Confirm them before sharing the app publicly:
+
+- [ ] Vercel production has a complete Upstash pair (`KV_REST_API_URL` and `KV_REST_API_TOKEN`, or the `UPSTASH_REDIS_REST_*` pair) pointing at a live database
+- [ ] Google AI Studio or Google Cloud: a budget alert on the project that owns `GEMINI_API_KEY`
+- [ ] Supabase: spend cap on, and usage alerts for database size and storage
+- [ ] Vercel: a spend management limit and usage notifications
+- [ ] Upstash: a daily request budget on the rate limit database
+- [ ] Mapbox: a usage alert, and the public token restricted to the production URL
+- [ ] Migration `20261201130000_server_only_sign_submissions.sql` applied to the production database, after this version of the app is deployed
 
 ## Keep alive
 

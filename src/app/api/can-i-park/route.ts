@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { extractParkingData, geminiErrorResponse, isGeminiConfigured } from "@/lib/gemini";
 import { generateAnswer } from "@/lib/parking-answer";
 import { buildPrompt, fetchFewShotExamples } from "@/lib/training-examples";
-import { isHalifaxLocation } from "@/lib/validation";
+import { isHalifaxLocation, OUTSIDE_SERVICE_AREA_MESSAGE } from "@/lib/validation";
 import { enforceAiRateLimit, readImageRequest } from "@/lib/ai-guard";
 import { readCoordinates, saveSignSubmission } from "@/lib/sign-submissions";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
@@ -21,7 +21,13 @@ export async function POST(req: NextRequest) {
   if (!payload.ok) return payload.response;
 
   const base64Data = payload.imageBase64;
+
+  // ── Location is optional, but if sent it must be inside the service area ───
+  // Checked before the AI call so an out-of-area request costs nothing.
   const location = readCoordinates(payload.body);
+  if (location && !isHalifaxLocation(location.latitude, location.longitude)) {
+    return NextResponse.json({ error: OUTSIDE_SERVICE_AREA_MESSAGE }, { status: 422 });
+  }
 
   let parsed: ExtractedParkingData;
   try {
@@ -36,9 +42,9 @@ export async function POST(req: NextRequest) {
   const { answer, can_park } = generateAnswer(parsed.rules, new Date());
 
   // ── Save to sign_submissions (same pipeline as manual submit) ──────────────
-  // Only if we have a valid Halifax location. Non-fatal: the user still gets
-  // their answer when the save fails.
-  if (location && isHalifaxLocation(location.latitude, location.longitude)) {
+  // Only when a location was sent. Non-fatal: the user still gets their answer
+  // when the save fails.
+  if (location) {
     await saveSignSubmission({
       imageBase64: base64Data,
       ...location,
