@@ -12,7 +12,7 @@ export async function uploadSignSubmission({
   imageBlob: Blob;
   latitude: number;
   longitude: number;
-  deviceMetadata: Record<string, string>;
+  deviceMetadata: Record<string, string | number>;
   extractedData?: ExtractedParkingData;
 }): Promise<void> {
   // Reject submissions outside Halifax/HRM bounds immediately

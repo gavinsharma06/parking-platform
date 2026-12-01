@@ -5,6 +5,7 @@ import { useAdminUser } from "@/lib/use-admin-user";
 import Image from "next/image";
 import { ruleLabel, RULE_TYPE_COLOR, RULE_TYPE_LABEL } from "@/lib/parking-rules";
 import type { ExtractedParkingData, ParkingRule } from "@/lib/parking-rules";
+import { describeAccuracy, isPoorAccuracy } from "@/lib/geolocation";
 
 type Submission = {
   id: string;
@@ -12,6 +13,7 @@ type Submission = {
   image_url: string | null;
   latitude: number;
   longitude: number;
+  device_metadata: { gpsAccuracyMetres?: unknown } | null;
   extracted_data: ExtractedParkingData | null;
   status: "pending_review" | "approved" | "rejected";
   reviewer_notes: string | null;
@@ -161,6 +163,8 @@ function SubmissionsTab() {
             const isOpen  = expanded === sub.id;
             const rules: ParkingRule[] = sub.extracted_data?.rules ?? [];
             const mapsUrl = `https://www.google.com/maps?q=${sub.latitude},${sub.longitude}`;
+            const reported = sub.device_metadata?.gpsAccuracyMetres;
+            const gpsAccuracy = typeof reported === "number" && Number.isFinite(reported) ? reported : null;
 
             // Summary chips from first rule
             const firstRule = rules[0];
@@ -232,6 +236,11 @@ function SubmissionsTab() {
                           <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-gray-400">Location</p>
                           <p className="text-sm text-gray-700">
                             {sub.latitude.toFixed(6)}, {sub.longitude.toFixed(6)}
+                          </p>
+                          <p className={`text-xs ${gpsAccuracy !== null && isPoorAccuracy(gpsAccuracy) ? "font-semibold text-amber-700" : "text-gray-500"}`}>
+                            {gpsAccuracy === null
+                              ? "GPS accuracy not recorded"
+                              : `GPS accurate to ${describeAccuracy(gpsAccuracy)}${isPoorAccuracy(gpsAccuracy) ? ". Check the pin before approving" : ""}`}
                           </p>
                           <a
                             href={mapsUrl}
