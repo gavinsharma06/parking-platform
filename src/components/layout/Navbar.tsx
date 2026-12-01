@@ -35,15 +35,16 @@ export default function Navbar() {
           )}
           <Link
             href="/can-i-park"
-            className="rounded-full bg-green-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-green-700"
+            className="whitespace-nowrap rounded-full bg-green-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-green-700 sm:px-4"
           >
-            Can I Park Here?
+            Can I Park<span className="hidden sm:inline"> Here</span>?
           </Link>
           <Link
             href="/submit"
-            className="hidden sm:block rounded-full border border-indigo-200 px-4 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
+            aria-label="Submit a sign"
+            className="whitespace-nowrap rounded-full border border-indigo-200 px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50 sm:px-4"
           >
-            Submit a sign
+            Submit<span className="hidden sm:inline"> a sign</span>
           </Link>
         </div>
       </div>

@@ -138,17 +138,41 @@ async function filterDuplicates(rows) {
   return unique;
 }
 
+// ── Paged fetch ───────────────────────────────────────────────────────────────
+// An ArcGIS layer returns at most its maxRecordCount features per request and
+// flags a cut-off result with exceededTransferLimit instead of failing. Ask for
+// one page at a time, in a stable order, until the flag is no longer set.
+
+const PAGE_SIZE = 1000;
+
+export async function fetchAllFeatures(url, pageSize = PAGE_SIZE) {
+  const features = [];
+
+  for (let offset = 0; ; offset += pageSize) {
+    const pageUrl = `${url}&orderByFields=OBJECTID&resultOffset=${offset}&resultRecordCount=${pageSize}`;
+    const response = await fetch(pageUrl);
+    if (!response.ok) throw new Error(`Fetch failed: ${response.status} ${response.statusText}`);
+
+    const data = await response.json();
+    if (!Array.isArray(data.features)) {
+      throw new Error(`Unexpected response at offset ${offset}: ${data.error?.message ?? "no features array"}`);
+    }
+    features.push(...data.features);
+
+    const more = data.properties?.exceededTransferLimit === true || data.exceededTransferLimit === true;
+    if (!more || data.features.length === 0) break;
+  }
+
+  return features;
+}
+
 // ── Core function ─────────────────────────────────────────────────────────────
 
 async function fetchAndImport(url, transformFn, label) {
   console.log(`\n── ${label} ─────────────────────────`);
   console.log(`Fetching: ${url}`);
 
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Fetch failed: ${response.status} ${response.statusText}`);
-
-  const data     = await response.json();
-  const features = data.features;
+  const features = await fetchAllFeatures(url);
   console.log(`Fetched:                     ${features.length} features`);
 
   const allRows = features.map(transformFn);
@@ -186,4 +210,8 @@ async function main() {
   console.log("\nDone.");
 }
 
-main().catch((err) => { console.error("Fatal:", err.message); process.exit(1); });
+// Only run the import when this file is started directly, so the helpers
+// above can be imported without touching the database.
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => { console.error("Fatal:", err.message); process.exit(1); });
+}
