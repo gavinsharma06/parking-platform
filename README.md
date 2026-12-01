@@ -95,7 +95,7 @@ Sign-in attempts are rate limited through Upstash, so the Upstash credentials de
 
 ### AI endpoint limits
 
-`/api/analyse-sign` and `/api/can-i-park` use Upstash for rate limiting and reject oversized images before any AI call. The app uses the Vercel pair when both values are set. If either value is missing, it checks for the complete `UPSTASH_REDIS_REST_*` pair. Use a token with write access because rate limiting updates Redis counters. The app ignores `KV_REST_API_READ_ONLY_TOKEN`.
+`/api/analyse-sign` and `/api/can-i-park` use Upstash for rate limiting and reject oversized images before any AI call. The admin re-analysis route, `/api/admin/submissions/[id]/reanalyse`, uses the same limiter at the admin limits. The app uses the Vercel pair when both values are set. If either value is missing, it checks for the complete `UPSTASH_REDIS_REST_*` pair. Use a token with write access because rate limiting updates Redis counters. The app ignores `KV_REST_API_READ_ONLY_TOKEN`.
 
 In production, missing or invalid credentials and Redis connection failures return `503`. Local development and Vercel previews allow requests and log the configuration or connection problem when the limiter is unavailable.
 
