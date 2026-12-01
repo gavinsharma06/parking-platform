@@ -39,10 +39,11 @@ export default function AdminLoginPage() {
         onSubmit={handleSubmit}
         className="w-full max-w-sm rounded-2xl border border-gray-200 bg-white p-8 shadow-lg"
       >
-        <h1 className="mb-6 text-xl font-bold text-gray-900">Parkoff Admin</h1>
+        <h1 className="mb-6 text-xl font-bold text-gray-900">Park Off Admin</h1>
 
-        <label className="mb-1 block text-sm font-medium text-gray-700">Username</label>
+        <label htmlFor="admin-username" className="mb-1 block text-sm font-medium text-gray-700">Username</label>
         <input
+          id="admin-username"
           type="text"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
@@ -53,8 +54,9 @@ export default function AdminLoginPage() {
           className="mb-4 h-11 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
 
-        <label className="mb-1 block text-sm font-medium text-gray-700">Password</label>
+        <label htmlFor="admin-password" className="mb-1 block text-sm font-medium text-gray-700">Password</label>
         <input
+          id="admin-password"
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}

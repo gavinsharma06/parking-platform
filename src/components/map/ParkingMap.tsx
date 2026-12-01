@@ -7,12 +7,13 @@ import type { GeoJSONSource } from "mapbox-gl";
 import type { FeatureCollection, Point } from "geojson";
 import "mapbox-gl/dist/mapbox-gl.css";
 import { supabase } from "@/lib/supabase";
+import { fetchAllRows } from "@/lib/paging";
 import {
   evaluateSpot,
   isRuleActiveAt,
   localClock,
-  formatDays,
-  formatTimeWindow,
+  formatDuration,
+  ruleDetails,
   STATUS_COLOR,
   RULE_TYPE_COLOR,
   RULE_TYPE_LABEL,
@@ -101,12 +102,6 @@ function spotsToGeoJSON(spots: Spot[]): FeatureCollection<Point> {
   };
 }
 
-function formatTimeLimit(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return h > 0 ? `${h}h${m > 0 ? ` ${m}m` : ""} limit` : `${m}m limit`;
-}
-
 // Draws a teardrop pin onto a canvas and returns the raw pixel data Mapbox needs.
 // The pin tip sits at the bottom-centre so icon-anchor:"bottom" places it exactly on the coord.
 function drawPin(color: string): { width: number; height: number; data: Uint8ClampedArray } {
@@ -170,6 +165,7 @@ export default function ParkingMap() {
   const mapReady        = useRef(false);
   const spotsRef        = useRef<Spot[]>([]);
   const searchTimer     = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchRequest   = useRef<AbortController | null>(null);
   const searchRef       = useRef<HTMLDivElement>(null);
   const searchMarkerRef = useRef<mapboxgl.Marker | null>(null);
 
@@ -192,12 +188,17 @@ export default function ParkingMap() {
       let failure: unknown = null;
 
       try {
-        const { data, error } = await supabase
-          .from("parking_spots")
-          .select("id,latitude,longitude,parking_type,street_name,from_street,to_street,time_limit_minutes,cost_per_hour,notes,schedule")
-          .eq("is_active", true);
-        rows = data as typeof SAMPLE_SPOTS | null;
-        failure = error;
+        // Paged, because the API silently stops at 1,000 rows per request.
+        const result = await fetchAllRows((from, to) =>
+          supabase
+            .from("parking_spots")
+            .select("id,latitude,longitude,parking_type,street_name,from_street,to_street,time_limit_minutes,cost_per_hour,notes,schedule")
+            .eq("is_active", true)
+            .order("id")
+            .range(from, to),
+        );
+        rows = result.error ? null : (result.rows as typeof SAMPLE_SPOTS);
+        failure = result.error;
       } catch (err) {
         // Network-level failure (offline, wrong URL): the client rejects instead of returning an error
         failure = err;
@@ -376,7 +377,10 @@ export default function ParkingMap() {
     map.on("mouseenter", "clusters", () => { map.getCanvas().style.cursor = "pointer"; });
     map.on("mouseleave", "clusters", () => { map.getCanvas().style.cursor = ""; });
     map.on("click", (e) => {
-      const features = map.queryRenderedFeatures(e.point, { layers: ["spots", "clusters"] });
+      // The spot layers are added once the data arrives. Asking Mapbox about a
+      // layer that is not there yet throws, so a tap before then finds nothing.
+      const layers = ["spots", "clusters"].filter((id) => map.getLayer(id));
+      const features = layers.length > 0 ? map.queryRenderedFeatures(e.point, { layers }) : [];
       if (!features.length) {
         setSelected(null);
         searchMarkerRef.current?.remove();
@@ -410,21 +414,36 @@ export default function ParkingMap() {
     setQuery(value);
     setShowResults(true);
     if (searchTimer.current) clearTimeout(searchTimer.current);
-    if (!value.trim()) { setResults([]); return; }
+    // Drop the answer to an older query so it cannot replace a newer one.
+    searchRequest.current?.abort();
+    if (!value.trim()) { setResults([]); setSearching(false); return; }
     setSearching(true);
     searchTimer.current = setTimeout(async () => {
+      const request = new AbortController();
+      searchRequest.current = request;
       try {
         const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? "";
         const res = await fetch(
           `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(value)}.json` +
           `?access_token=${token}&bbox=${HRM_BBOX}&proximity=-63.5788,44.6476&types=address,place,neighborhood,locality&limit=5`,
+          { signal: request.signal },
         );
+        if (!res.ok) throw new Error(`Search failed with status ${res.status}`);
         const data = await res.json();
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         setResults((data.features ?? []).map((f: any) => ({ id: f.id, place_name: f.place_name, center: f.center })));
-      } catch { setResults([]); }
-      finally  { setSearching(false); }
+      } catch {
+        if (!request.signal.aborted) setResults([]);
+      } finally {
+        if (!request.signal.aborted) setSearching(false);
+      }
     }, 320);
+  }, []);
+
+  // Stop a pending search when the map is closed.
+  useEffect(() => () => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchRequest.current?.abort();
   }, []);
 
   const selectResult = useCallback((r: SearchResult) => {
@@ -460,7 +479,7 @@ export default function ParkingMap() {
     ? `https://www.google.com/maps/dir/?api=1&destination=${selected.latitude},${selected.longitude}`
     : "";
 
-  // Legend entries: unique statuses in current data
+  // Legend entries: one per pin colour
   const legendEntries: { color: string; label: string }[] = [
     { color: STATUS_COLOR.free,        label: "Free parking" },
     { color: STATUS_COLOR.paid,        label: "Paid parking" },
@@ -480,6 +499,7 @@ export default function ParkingMap() {
           <input
             type="text"
             placeholder="Search Halifax location…"
+            aria-label="Search for a Halifax location"
             value={query}
             onChange={(e) => handleSearch(e.target.value)}
             onFocus={() => query && setShowResults(true)}
@@ -563,6 +583,7 @@ export default function ParkingMap() {
               </span>
               <button
                 onClick={() => setSelected(null)}
+                aria-label="Close spot details"
                 className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-sm text-gray-500 hover:bg-gray-200"
               >
                 ✕
@@ -584,7 +605,7 @@ export default function ParkingMap() {
               <div className="flex flex-wrap gap-2">
                 {selected.time_limit_minutes != null && (
                   <span className="rounded-full bg-gray-100 px-3 py-1 text-sm text-gray-700">
-                    ⏱ {formatTimeLimit(selected.time_limit_minutes)}
+                    ⏱ {formatDuration(selected.time_limit_minutes)} limit
                   </span>
                 )}
                 {selected.cost_per_hour != null && selected.cost_per_hour > 0 && (
@@ -637,21 +658,7 @@ export default function ParkingMap() {
                             )}
                           </div>
                           <p className="mt-0.5 text-xs text-gray-500">
-                            {[
-                              rule.direction === "left"  ? "← Left"  : null,
-                              rule.direction === "right" ? "→ Right" : null,
-                              rule.time_window ? formatTimeWindow(rule.time_window) : "24/7",
-                              formatDays(rule.days),
-                              rule.time_limit_minutes != null
-                                ? formatTimeLimit(rule.time_limit_minutes)
-                                : null,
-                              rule.cost_per_hour != null
-                                ? `$${rule.cost_per_hour.toFixed(2)}/hr`
-                                : null,
-                              rule.permit_zone ? `Zone ${rule.permit_zone}` : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
+                            {ruleDetails(rule)}
                           </p>
                         </div>
                       </div>
