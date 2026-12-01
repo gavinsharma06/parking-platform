@@ -84,7 +84,7 @@ GEMINI_LIVE_TEST=1 GEMINI_API_KEY=your_key GEMINI_MODEL=new-model npm test -- ge
 
 ### AI endpoint limits
 
-`/api/analyse-sign` and `/api/can-i-park` use Upstash for rate limiting and reject oversized images before any AI call. The admin re-analysis route, `/api/admin/submissions/[id]/reanalyse`, uses the same limiter at the admin limits. The app uses the Vercel pair when both values are set. If either value is missing, it checks for the complete `UPSTASH_REDIS_REST_*` pair. Use a token with write access because rate limiting updates Redis counters. The app ignores `KV_REST_API_READ_ONLY_TOKEN`.
+`/api/submit-sign` and `/api/can-i-park` use Upstash for rate limiting and reject oversized images before any AI call. The admin re-analysis route, `/api/admin/submissions/[id]/reanalyse`, uses the same limiter at the admin limits. The app uses the Vercel pair when both values are set. If either value is missing, it checks for the complete `UPSTASH_REDIS_REST_*` pair. Use a token with write access because rate limiting updates Redis counters. The app ignores `KV_REST_API_READ_ONLY_TOKEN`.
 
 In production, missing or invalid credentials and Redis connection failures return `503`. Local development and Vercel previews allow requests and log the configuration or connection problem when the limiter is unavailable.
 
@@ -100,6 +100,12 @@ Every limit has a default and can be overridden per environment:
 | `AI_MAX_IMAGE_BYTES` | `3145728` | Largest decoded image accepted (3 MB) |
 
 When you add a new variable: add a placeholder line to `.env.example` and update this table. That way the next person to clone the repo knows exactly what they need.
+
+## Sign submissions
+
+The browser never writes to `sign_submissions` or the `parking-signs` bucket. `/submit` sends the photo and coordinates to `/api/submit-sign`. That route applies the rate limit, validates the JPEG, checks that the location is in Halifax, reads the sign with Gemini, then stores the photo and the pending submission with the Supabase service role. The stored rules always come from the server's own reading of the photo, and any `extracted_data` in the request is ignored. If the sign cannot be read, the photo is still saved for review without rules. `/api/can-i-park` saves its checks through the same code.
+
+`SUPABASE_SECRET_KEY` must be set on the server for submissions to be saved. The migration `20261201130000_server_only_sign_submissions.sql` removes the policies that let the public key insert submissions and upload photos. Apply it after the code that uses `/api/submit-sign` is deployed.
 
 ## Keep alive
 

@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceRoleClient } from "@/lib/supabase-server";
 import { extractParkingData, geminiErrorResponse, isGeminiConfigured } from "@/lib/gemini";
 import { generateAnswer } from "@/lib/parking-answer";
 import { buildPrompt, fetchFewShotExamples } from "@/lib/training-examples";
 import { isHalifaxLocation } from "@/lib/validation";
 import { enforceAiRateLimit, readImageRequest } from "@/lib/ai-guard";
+import { readCoordinates, saveSignSubmission } from "@/lib/sign-submissions";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
 
 export async function POST(req: NextRequest) {
@@ -21,9 +21,7 @@ export async function POST(req: NextRequest) {
   if (!payload.ok) return payload.response;
 
   const base64Data = payload.imageBase64;
-  const { latitude: lat, longitude: lng } = payload.body;
-  const latitude  = typeof lat === "number" && Number.isFinite(lat) ? lat : null;
-  const longitude = typeof lng === "number" && Number.isFinite(lng) ? lng : null;
+  const location = readCoordinates(payload.body);
 
   let parsed: ExtractedParkingData;
   try {
@@ -38,29 +36,15 @@ export async function POST(req: NextRequest) {
   const { answer, can_park } = generateAnswer(parsed.rules, new Date());
 
   // ── Save to sign_submissions (same pipeline as manual submit) ──────────────
-  // Only if we have a valid Halifax location
-  if (latitude !== null && longitude !== null && isHalifaxLocation(latitude, longitude)) {
-    try {
-      const supabase = createServiceRoleClient();
-      const storagePath = `submissions/${Date.now()}-${crypto.randomUUID()}.jpg`;
-      const buffer = Buffer.from(base64Data, "base64");
-
-      const { error: storageErr } = await supabase.storage
-        .from("parking-signs")
-        .upload(storagePath, buffer, { contentType: "image/jpeg", upsert: false });
-
-      if (!storageErr) {
-        await supabase.from("sign_submissions").insert({
-          image_path:      storagePath,
-          latitude,
-          longitude,
-          device_metadata: { source: "quick_check", capturedAt: new Date().toISOString() },
-          extracted_data:  parsed,
-        });
-      }
-    } catch {
-      // Non-fatal - user still gets their answer
-    }
+  // Only if we have a valid Halifax location. Non-fatal: the user still gets
+  // their answer when the save fails.
+  if (location && isHalifaxLocation(location.latitude, location.longitude)) {
+    await saveSignSubmission({
+      imageBase64: base64Data,
+      ...location,
+      deviceMetadata: { source: "quick_check", capturedAt: new Date().toISOString() },
+      extracted: parsed,
+    });
   }
 
   return NextResponse.json({ answer, can_park, rules: parsed.rules, confidence: parsed.confidence });
