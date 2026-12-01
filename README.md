@@ -1,8 +1,62 @@
 # Park Off
 
-Community powered parking discovery for Halifax, Nova Scotia.
+Photograph a Halifax parking sign and Park Off reads the rules, then shows on a live map where you can park right now.
 
-Find free parking, paid parking, street parking, and community verified spots on a live map.
+**Live:** [parking-platform-alpha.vercel.app](https://parking-platform-alpha.vercel.app)
+
+![The Park Off map of downtown Halifax, with parking spots coloured by their current status](docs/media/map.jpg)
+
+## What it does today
+
+- **A live map of Halifax parking.** Each spot is coloured by what applies right now: free, paid, permit only, accessible, or no parking. The status comes from the spot's rules and the current Halifax time, and refreshes every five minutes.
+- **Submit a sign.** Photograph a parking sign and Gemini reads it into structured rules: type, days, hours, time limit, cost and arrow direction. Poles with several panels are read as several rules.
+- **Can I Park Here.** Photograph a sign and get a plain yes or no for this moment, with the reason and when it changes.
+- **Admin review.** Nothing a visitor submits reaches the map until an admin has compared the rules with the photo and approved it.
+- **Open data.** Accessible spots and pay stations are imported from Halifax open data.
+
+## Roadmap
+
+What is not there yet, plainly:
+
+- **No user accounts.** Anyone can submit. There is no way to follow your own submissions or build a reputation.
+- **No custom sign model.** Signs are read by a general Gemini vision model guided by examples from approved submissions, not by a classifier trained on Halifax signs.
+- **Coverage is a few zones.** Community data is limited to the areas the team has walked. Most of the city shows only the imported open data.
+- **No community verification.** Only admins can confirm or correct a spot. Reporting a problem from the map is not built.
+- **Holidays are not modelled.** Rules are evaluated by weekday and time only.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    phone["Phone camera<br/>Submit a sign, Can I Park Here"]
+    api["Next.js API routes"]
+    limiter["Rate limiter<br/>Upstash Redis"]
+    gemini["Gemini Vision<br/>reads the sign into rules"]
+    db[("Supabase<br/>Postgres and Storage")]
+    review["Admin review"]
+    map["Map<br/>Mapbox GL JS, GeoJSON layers"]
+    status["Status of each spot<br/>computed in the browser every 5 min"]
+
+    phone --> api
+    api --> limiter
+    limiter --> gemini
+    gemini --> db
+    db --> review
+    review -->|approved spots| db
+    db --> map
+    map --> status
+```
+
+A photo goes from the phone to a Next.js route, which checks the rate limit and the image size before Gemini is called. The photo and the extracted rules wait in Supabase until an admin approves them. The map reads approved spots straight from Supabase and works out each spot's status in the browser.
+
+## Engineering notes
+
+- **Time-aware rule engine.** Signs are stored as data, not as a status: each rule has a type, days, a time window and a direction. `src/lib/parking-rules.ts` evaluates them for any instant, in Halifax time whatever timezone the server or the visitor is in, and resolves conflicts by priority, so a tow-away rule beats a paid one. The same module drives the map colours and the Can I Park Here answer.
+- **Merging on approve.** Two photos of the same pole should not make two spots. Approval runs in one Postgres function, `review_sign_submission`, which finds a spot within 15 m with PostGIS, merges the rules without duplicating ones that differ only in wording, and takes a lock so two reviewers cannot approve the same submission twice.
+- **Example-based prompting.** Every approved submission is saved as a training example. The newest five are added to the Gemini prompt as worked examples, so the reader improves as admins review, without training a model.
+- **Signed admin sessions.** Admin sessions are HMAC-SHA256 signed tokens made with the Web Crypto API, with no session store. They are verified in the proxy and again in every admin route.
+- **Cost controls.** The routes that call Gemini are rate limited per IP with a separate allowance for admins, cap the request and image size before any AI call, and fail closed in production when the limiter is unreachable.
+- **Tested.** Around 180 Vitest tests cover the rule engine, timezone handling, the review route, the AI guards and the Gemini response parser. GitHub Actions runs lint, tests, the type check and a production build on every pull request.
 
 ## Tech stack
 
@@ -15,7 +69,9 @@ Find free parking, paid parking, street parking, and community verified spots on
 | Database | Supabase |
 | OCR | Gemini Vision |
 
-## Prerequisites
+## Run locally
+
+### Prerequisites
 
 - Node.js 20.9 or higher ([download](https://nodejs.org/))
 - npm (comes with Node.js)
@@ -23,16 +79,16 @@ Find free parking, paid parking, street parking, and community verified spots on
 - A Supabase project for live data ([sign up](https://supabase.com/)). Optional if you only want to see the map with demo spots
 - A Gemini API key for reading sign photos ([Google AI Studio](https://aistudio.google.com/)). Optional if you do not need Submit or Can I Park Here
 
-## Getting started
+### Setup
 
-### 1. Clone the repo
+#### 1. Clone the repo
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/gavinsharma06/parking-platform.git
 cd parking-platform
 ```
 
-### 2. Install dependencies
+#### 2. Install dependencies
 
 ```bash
 npm install
@@ -40,7 +96,7 @@ npm install
 
 This installs everything from `package.json`. The `node_modules` folder is gitignored so it is not in the repo.
 
-### 3. Set up environment variables
+#### 3. Set up environment variables
 
 ```bash
 cp .env.example .env
@@ -68,17 +124,17 @@ The other values turn on the rest of the app. The table under [Environment varia
 
 The `.env` file is gitignored so you will never accidentally commit a real key.
 
-### 4. Set up the database
+#### 4. Set up the database
 
 Skip this if you are using the demo spots. Otherwise apply the SQL files in `supabase/migrations/` to your Supabase project in filename order, either with `supabase db push` from the [Supabase CLI](https://supabase.com/docs/guides/cli) or by pasting each file into the SQL editor. See [Database](#database).
 
-### 5. Start the dev server
+#### 5. Start the dev server
 
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000](http://localhost:3000). Run the tests with `npm test`.
 
 ## Environment variables
 
@@ -246,19 +302,12 @@ Two standalone scripts live in `scripts/`:
 | `node --env-file=.env scripts/importParkingData.js` | Imports accessible parking spots and pay stations from Halifax open data into `parking_spots`. Needs `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY` |
 | `scripts/run-ocr-batch.js` | Legacy. It tests the Google Vision text parser the app used before Gemini, and needs a `GOOGLE_VISION_API_KEY` the app no longer uses. To check sign reading today, run the live test described under [Environment variables](#environment-variables) |
 
-## Current status
+## Credits
 
-Live today:
-
-- A Halifax map of parking spots with the current status of each, worked out from its rules in Halifax time
-- Sign photo submission with Gemini reading the rules, including poles with several panels and arrow directions
-- Can I Park Here, a yes or no answer for a photographed sign at the current time
-- An admin dashboard for reviewing submissions and editing spots, behind signed sessions
-- Rate limits and image size caps on the routes that call Gemini
-
-Not built yet: user accounts, community verification of spots, and problem reports from the map.
-
-## Contributors
+Built by:
 
 - Gavin Sharma
-- Ishant
+- Ishant Jethi
+- Arpita Arora
+
+Map data and tiles are from Mapbox and OpenStreetMap contributors. Accessible parking and pay station locations are from Halifax open data.
