@@ -97,6 +97,24 @@ describe("sign submission", () => {
     });
   });
 
+  it("stores the GPS accuracy the browser reports, rounded to one decimal place", async () => {
+    await submit({ image, ...halifax, accuracy: 8.4567 });
+
+    expect(mocks.insert.mock.calls[0][0].device_metadata).toEqual({
+      source: "manual_submit", userAgent: "vitest-browser", capturedAt: expect.any(String), gpsAccuracyMetres: 8.5,
+    });
+  });
+
+  it.each([
+    ["text", "8"],
+    ["a negative number", -3],
+    ["an absurdly large number", 5_000_000],
+    ["null", null],
+  ])("leaves the GPS accuracy out when it is %s, and still saves the submission", async (_label, accuracy) => {
+    expect((await submit({ image, ...halifax, accuracy })).status).toBe(200);
+    expect(mocks.insert.mock.calls[0][0].device_metadata).not.toHaveProperty("gpsAccuracyMetres");
+  });
+
   it("stops a rate limited request before the sign is read or anything is stored", async () => {
     mocks.rateLimit.mockResolvedValue(NextResponse.json({ error: "Too many requests." }, { status: 429 }));
 

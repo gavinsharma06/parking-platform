@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enforceAiRateLimit, readImageRequest } from "@/lib/ai-guard";
 import { extractParkingData, isGeminiConfigured } from "@/lib/gemini";
-import { readCoordinates, saveSignSubmission } from "@/lib/sign-submissions";
+import { readCoordinates, readGpsAccuracy, saveSignSubmission } from "@/lib/sign-submissions";
 import { buildPrompt, fetchFewShotExamples } from "@/lib/training-examples";
 import { isHalifaxLocation, OUTSIDE_SERVICE_AREA_MESSAGE } from "@/lib/validation";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
@@ -9,8 +9,9 @@ import type { ExtractedParkingData } from "@/lib/parking-rules";
 // ─── Manual sign submission ───────────────────────────────────────────────────
 // The browser sends only the photo and where it was taken. The server reads the
 // sign, stores the photo and creates the pending submission, so the rules an
-// admin reviews always come from this photo. Anything else in the body, such
-// as an `extracted_data` field, is ignored.
+// admin reviews always come from this photo. An optional `accuracy` in metres
+// is stored with the location. Anything else in the body, such as an
+// `extracted_data` field, is ignored.
 
 const MAX_USER_AGENT_LENGTH = 300;
 
@@ -52,6 +53,7 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Store the photo and the pending submission ─────────────────────────────
+  const gpsAccuracy = readGpsAccuracy(payload.body);
   const saved = await saveSignSubmission({
     imageBase64: payload.imageBase64,
     ...location,
@@ -59,6 +61,7 @@ export async function POST(req: NextRequest) {
       source:     "manual_submit",
       userAgent:  (req.headers.get("user-agent") ?? "").slice(0, MAX_USER_AGENT_LENGTH),
       capturedAt: new Date().toISOString(),
+      ...(gpsAccuracy !== null ? { gpsAccuracyMetres: gpsAccuracy } : {}),
     },
     extracted,
   });

@@ -19,6 +19,20 @@ export function readCoordinates(body: Record<string, unknown>): Coordinates | nu
   return { latitude, longitude };
 }
 
+/** Largest GPS accuracy radius worth storing; anything above is not a real reading. */
+const MAX_GPS_ACCURACY_METRES = 100_000;
+
+/**
+ * Reads the optional `accuracy` (metres) a browser reports with its location.
+ * Returns it rounded to one decimal place, or null when absent or not sane.
+ */
+export function readGpsAccuracy(body: Record<string, unknown>): number | null {
+  const { accuracy } = body;
+  if (typeof accuracy !== "number" || !Number.isFinite(accuracy)) return null;
+  if (accuracy < 0 || accuracy > MAX_GPS_ACCURACY_METRES) return null;
+  return Math.round(accuracy * 10) / 10;
+}
+
 export type SaveSubmissionResult = { ok: true } | { ok: false; reason: string };
 
 /**
@@ -38,7 +52,7 @@ export async function saveSignSubmission({
   extracted,
 }: Coordinates & {
   imageBase64: string;
-  deviceMetadata: Record<string, string>;
+  deviceMetadata: Record<string, string | number>;
   extracted: ExtractedParkingData | null;
 }): Promise<SaveSubmissionResult> {
   try {
