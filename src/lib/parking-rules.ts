@@ -138,23 +138,23 @@ export function localClock(date: Date = new Date(), timeZone: string = PARKING_T
 
 /** Whether `rule` applies at the given local day and time. */
 export function isRuleActiveAt(rule: ParkingRule, clock: LocalClock): boolean {
-  const day = clock.day;
   const minutesNow = clock.minutes;
+  const appliesOn = (day: number) => rule.days === null || rule.days.includes(day);
 
-  if (rule.days !== null && !rule.days.includes(day)) return false;
+  if (!rule.time_window) return appliesOn(clock.day);
 
-  if (rule.time_window) {
-    const start = timeToMinutes(rule.time_window.start);
-    const end = timeToMinutes(rule.time_window.end);
-    if (start <= end) {
-      if (minutesNow < start || minutesNow >= end) return false;
-    } else {
-      // Overnight window e.g. 23:00–06:00
-      if (minutesNow < start && minutesNow >= end) return false;
-    }
+  const start = timeToMinutes(rule.time_window.start);
+  const end = timeToMinutes(rule.time_window.end);
+
+  if (start <= end) {
+    return appliesOn(clock.day) && minutesNow >= start && minutesNow < end;
   }
 
-  return true;
+  // Overnight window e.g. Fri 23:00–06:00. `days` names the day the window
+  // starts on, so the part after midnight belongs to the previous day.
+  if (minutesNow >= start) return appliesOn(clock.day);
+  if (minutesNow < end) return appliesOn((clock.day + 6) % 7);
+  return false;
 }
 
 /** Whether `rule` applies at the instant `now`, in the parking timezone. */
@@ -314,6 +314,58 @@ export function deriveParkingType(rules: ParkingRule[]): "free" | "paid" | "perm
   if (types.includes("paid"))         return "paid";
   if (types.length > 0)               return "free"; // restricted at times but free otherwise
   return "unknown";
+}
+
+// ─── Validate extracted data from an untrusted source ─────────────────────────
+// Used for model output and for extractions a browser attached to a submission.
+
+const CLOCK_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isTimeLimit(value: unknown): value is number | null {
+  return value === null || (typeof value === "number" && Number.isSafeInteger(value) && value > 0);
+}
+
+function isCost(value: unknown): value is number | null {
+  return value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
+}
+
+function isParkingRule(value: unknown): value is ParkingRule {
+  if (!isObject(value)) return false;
+
+  const { rule_type, is_prohibited, days, time_window, tow_away, direction } = value;
+  const validDays = days === null || (Array.isArray(days) && days.length > 0 &&
+    days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6));
+  const validWindow = time_window === null || (isObject(time_window) &&
+    typeof time_window.start === "string" && CLOCK_TIME.test(time_window.start) &&
+    typeof time_window.end === "string" && (CLOCK_TIME.test(time_window.end) || time_window.end === "24:00"));
+
+  return typeof rule_type === "string" && Object.hasOwn(RULE_TYPE_LABEL, rule_type) &&
+    typeof is_prohibited === "boolean" && typeof tow_away === "boolean" && validDays && validWindow &&
+    (direction === null || direction === "left" || direction === "right" || direction === "both") &&
+    isTimeLimit(value.time_limit_minutes) && isCost(value.cost_per_hour) &&
+    (value.permit_zone === null || typeof value.permit_zone === "string") && typeof value.raw_text === "string";
+}
+
+/**
+ * Returns `value` as parking data if it has the expected shape, otherwise null.
+ * `parking_type` is always re-derived from the rules rather than trusted.
+ */
+export function parseExtractedParkingData(value: unknown): ExtractedParkingData | null {
+  if (!isObject(value)) return null;
+
+  const { rules, raw_text, confidence, time_limit_minutes, cost_per_hour, schedule } = value;
+  if (!Array.isArray(rules) || !rules.every(isParkingRule) || typeof raw_text !== "string" ||
+    typeof confidence !== "number" || !(confidence >= 0 && confidence <= 1) ||
+    !isTimeLimit(time_limit_minutes) || !isCost(cost_per_hour) ||
+    (schedule !== null && typeof schedule !== "string")) {
+    return null;
+  }
+
+  return { rules, raw_text, confidence, parking_type: deriveParkingType(rules), time_limit_minutes, cost_per_hour, schedule };
 }
 
 // ─── Haversine distance (metres) ──────────────────────────────────────────────

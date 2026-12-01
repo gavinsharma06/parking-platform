@@ -36,6 +36,8 @@ export async function uploadSignSubmission({
     latitude,
     longitude,
     device_metadata: deviceMetadata,
+    // Supplied by the browser, so it is untrusted. The admin approve route
+    // validates its shape before any rules are published.
     extracted_data: extractedData ?? null,
   });
 
