@@ -94,6 +94,6 @@ describe("Upstash REST credentials", () => {
     expect((await checkRateLimit({ ...vercel, KV_REST_API_URL: "invalid-rest-url" }))?.status).toBe(503);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(console.error).toHaveBeenCalledOnce();
-    expect(console.error).toHaveBeenCalledWith("[rate-limit] Upstash check failed:", "can-i-park");
+    expect(console.error).toHaveBeenCalledWith("[rate-limit] Upstash check failed:", "can-i-park:public");
   });
 });
