@@ -44,6 +44,28 @@ export async function enforceAiRateLimit(
     return NextResponse.json({ error }, { status: 429, headers: rateLimitHeaders(outcome) });
   }
 
+  // Per-IP limits do not stop many addresses each using their share. Public
+  // requests also count against one site-wide daily budget, checked last so a
+  // request already blocked above does not use it up. Admins are exempt, so a
+  // busy day cannot lock them out of reviewing.
+  if (tier.tier === "public") {
+    const budget = await checkRateLimit("ai:global", "all", getAiLimits().global);
+
+    if (budget.status === "unavailable") {
+      return NextResponse.json(
+        { error: "This feature is temporarily unavailable. Please try again later." },
+        { status: 503 },
+      );
+    }
+    if (budget.status === "limited") {
+      console.error("[ai-guard] The site-wide daily AI budget is used up.");
+      return NextResponse.json(
+        { error: "Sign reading has reached its limit for today. Please try again tomorrow." },
+        { status: 429, headers: rateLimitHeaders(budget) },
+      );
+    }
+  }
+
   return null;
 }
 

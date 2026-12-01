@@ -56,7 +56,7 @@ describe("Upstash REST credentials", () => {
     },
   ])("uses the $name", async ({ env, selected }) => {
     expect(await checkRateLimit(env)).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3); // minute, day and site-wide windows
     for (const [url, options] of fetchMock.mock.calls) {
       expect(new URL(String(url)).origin).toBe(`https://${selected}.example.test`);
       expect(new Headers(options?.headers).get("authorization")).toBe(`Bearer ${selected}-test-token`);

@@ -1,5 +1,6 @@
 import type { Duration } from "@upstash/ratelimit";
 
+import { isProductionDeployment } from "./deployment";
 import { getLimiter, isRateLimitConfigured } from "./ratelimit";
 
 // ─── Rate limit check shared by every limited route ───────────────────────────
@@ -16,12 +17,6 @@ export type RateLimitOutcome =
   | { status: "limited"; window: RateWindow; retryAfterSeconds: number; limit: number; remaining: number }
   /** The limiter is not configured or cannot be reached, and this is production. */
   | { status: "unavailable" };
-
-export function isProductionDeployment(): boolean {
-  // VERCEL_ENV separates production from preview; NODE_ENV covers other hosts.
-  const vercelEnv = process.env.VERCEL_ENV;
-  return vercelEnv ? vercelEnv === "production" : process.env.NODE_ENV === "production";
-}
 
 let warnedMissingConfig = false;
 

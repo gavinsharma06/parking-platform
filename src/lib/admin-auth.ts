@@ -1,3 +1,5 @@
+import { isProductionDeployment } from "./deployment";
+
 export const ADMIN_AUTH_COOKIE = "admin_auth";
 export const ADMIN_USER_COOKIE = "admin_user";
 export const ADMIN_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
@@ -95,11 +97,6 @@ export function getAdminUserCookieOptions() {
   };
 }
 
-function isProductionDeployment(): boolean {
-  const vercelEnv = process.env.VERCEL_ENV;
-  return vercelEnv ? vercelEnv === "production" : process.env.NODE_ENV === "production";
-}
-
 /** True when sessions can be signed. In production this requires ADMIN_SESSION_SECRET. */
 export function isAdminSessionConfigured(): boolean {
   return getSessionSecret() !== null;
@@ -138,21 +135,28 @@ function base64UrlDecode(value: string): string {
   return atob(padded);
 }
 
-async function getSigningKey(): Promise<CryptoKey | null> {
+/**
+ * Key for one admin's sessions: the session secret plus that admin's current
+ * password. Changing a password therefore ends every session signed with the
+ * old one, without the password or anything derived from it being put in the
+ * cookie. The secret alone still decides how hard the key is to guess.
+ */
+async function getSigningKey(username: string): Promise<CryptoKey | null> {
   const secret = getSessionSecret();
-  if (!secret) return null;
+  const password = getAdminPassword(username);
+  if (!secret || !password) return null;
 
   return crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(secret),
+    new TextEncoder().encode(`${secret}\n${normalizeAdminUsername(username)}\n${password}`),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"],
   );
 }
 
-async function signPayload(payload: string): Promise<string | null> {
-  const key = await getSigningKey();
+async function signPayload(payload: string, username: string): Promise<string | null> {
+  const key = await getSigningKey(username);
   if (!key) return null;
 
   const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
@@ -170,7 +174,7 @@ export async function createAdminSessionToken(username: string, now = Date.now()
     exp: now + ADMIN_SESSION_MAX_AGE_SECONDS * 1_000,
   };
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
-  const signature = await signPayload(encodedPayload);
+  const signature = await signPayload(encodedPayload, key);
 
   if (!signature) {
     throw new Error("Admin session secret is not configured");
@@ -185,22 +189,24 @@ export async function verifyAdminSessionToken(token: string | undefined, now = D
   const [encodedPayload, encodedSignature] = token.split(".");
   if (!encodedPayload || !encodedSignature) return null;
 
-  const key = await getSigningKey();
-  if (!key) return null;
-
   let payload: AdminSessionPayload;
   try {
+    // Read the claimed username first, only to pick which key to check with.
+    // Nothing in the payload is trusted until the signature has been verified.
+    payload = JSON.parse(base64UrlDecode(encodedPayload)) as AdminSessionPayload;
+    if (typeof payload?.u !== "string" || !payload.u || typeof payload.exp !== "number") return null;
+
+    const key = await getSigningKey(payload.u);
+    if (!key) return null;
+
     const signature = Uint8Array.from(base64UrlDecode(encodedSignature), (char) => char.charCodeAt(0));
     const valid = await crypto.subtle.verify("HMAC", key, signature, new TextEncoder().encode(encodedPayload));
     if (!valid) return null;
-
-    payload = JSON.parse(base64UrlDecode(encodedPayload)) as AdminSessionPayload;
   } catch {
     return null;
   }
 
-  if (!payload.u || typeof payload.exp !== "number" || payload.exp <= now) return null;
-  if (!getAdminPassword(payload.u)) return null;
+  if (payload.exp <= now) return null;
 
   return { username: payload.u };
 }

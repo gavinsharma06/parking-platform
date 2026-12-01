@@ -3,6 +3,16 @@ import type { ExtractedParkingData } from "./parking-rules";
 
 const EXAMPLE_LOOKUP_TIMEOUT_MS = 1_500;
 
+/** How long a set of examples is reused before the database is asked again. */
+const EXAMPLE_CACHE_MS = 5 * 60 * 1000;
+
+let cachedExamples: { limit: number; fetchedAt: number; examples: TrainingExample[] } | null = null;
+
+/** Forgets the cached examples. Used by tests. */
+export function clearFewShotCache(): void {
+  cachedExamples = null;
+}
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface TrainingExample {
@@ -21,10 +31,17 @@ export interface TrainingExample {
  *
  * Callers must never hard-fail when few-shot examples are unavailable - the
  * route still works fine with the base prompt.
+ *
+ * A successful lookup is reused for a few minutes, so a busy server does not
+ * query the database before every model call. A failed lookup is not cached.
  */
-export async function fetchFewShotExamples(limit = 5): Promise<TrainingExample[]> {
+export async function fetchFewShotExamples(limit = 5, now: number = Date.now()): Promise<TrainingExample[]> {
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) {
     return [];
+  }
+
+  if (cachedExamples && cachedExamples.limit === limit && now - cachedExamples.fetchedAt < EXAMPLE_CACHE_MS) {
+    return cachedExamples.examples;
   }
 
   try {
@@ -40,9 +57,11 @@ export async function fetchFewShotExamples(limit = 5): Promise<TrainingExample[]
 
     // Filter out any rows where either field was null/empty (shouldn't happen
     // given the schema, but guards against partially-written rows).
-    return data.filter(
+    const examples = data.filter(
       (r) => r.raw_text && r.approved_extracted_data,
     ) as TrainingExample[];
+    cachedExamples = { limit, fetchedAt: now, examples };
+    return examples;
   } catch {
     return [];
   }
@@ -116,7 +135,8 @@ export function buildFewShotBlock(examples: TrainingExample[]): string {
   const noun = examples.length === 1 ? "example" : "examples";
   const shots = examples
     .map((ex, i) => {
-      const json = JSON.stringify(ex.approved_extracted_data, null, 2);
+      // Compact: indentation would only add tokens to every request.
+      const json = JSON.stringify(ex.approved_extracted_data);
       return (
         `<example index="${i + 1}">\n` +
         `Sign text observed:\n${ex.raw_text.trim()}\n\n` +

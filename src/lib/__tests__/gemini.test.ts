@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Stand-in for the SDK: records what the app asks for and returns canned text.
 const sdk = vi.hoisted(() => ({
   clientOptions: [] as unknown[],
-  requests: [] as { model: string; config?: { thinkingConfig?: { thinkingLevel?: string } } }[],
+  requests: [] as {
+    model: string;
+    config?: { thinkingConfig?: { thinkingLevel?: string }; responseMimeType?: string };
+  }[],
   responseText: "" as string | undefined,
   error: null as Error | null,
 }));
@@ -229,6 +232,7 @@ describe("extractParkingData", () => {
     expect(data.parking_type).toBe("paid");
     expect(sdk.requests[0].model).toBe("model-from-env");
     expect(sdk.requests[0].config?.thinkingConfig?.thinkingLevel).toBe("MEDIUM");
+    expect(sdk.requests[0].config?.responseMimeType).toBe("application/json");
   });
 
   it("uses the default model when GEMINI_MODEL is not set", async () => {
@@ -266,22 +270,33 @@ describe("extractParkingData", () => {
 // ─── geminiErrorResponse ──────────────────────────────────────────────────────
 
 describe("geminiErrorResponse", () => {
-  it("maps a missing key to 503", () => {
-    expect(geminiErrorResponse(new GeminiNotConfiguredError()).status).toBe(503);
+  it("maps a missing key to 503 without naming the setting", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { status, body } = geminiErrorResponse(new GeminiNotConfiguredError());
+
+    expect(status).toBe(503);
+    expect(JSON.stringify(body)).not.toContain("GEMINI_API_KEY");
+    expect(log).toHaveBeenCalled();
   });
 
-  it("maps a failed model call to 502 with the reason", () => {
-    const { status, body } = geminiErrorResponse(new GeminiRequestError("quota exceeded"));
+  it("maps a failed model call to 502 and keeps the provider's reason out of the response", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { status, body } = geminiErrorResponse(new GeminiRequestError("quota exceeded for key AIza-secret"));
 
     expect(status).toBe(502);
-    expect(body.error).toBe("Gemini API error: quota exceeded");
+    expect(JSON.stringify(body)).not.toContain("quota");
+    expect(JSON.stringify(body)).not.toContain("AIza");
+    // The reason is still available to whoever reads the server log.
+    expect(JSON.stringify(log.mock.calls)).toContain("quota exceeded");
   });
 
-  it("maps an unparseable answer to 500 and includes the raw text", () => {
-    const { status, body } = geminiErrorResponse(new GeminiResponseError("oops"));
+  it("maps an unparseable answer to 502 without returning or logging the model's text", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { status, body } = geminiErrorResponse(new GeminiResponseError("NO PARKING 8AM oops"));
 
-    expect(status).toBe(500);
-    expect(body).toEqual({ error: "Gemini returned unparseable JSON", raw: "oops" });
+    expect(status).toBe(502);
+    expect(body).toEqual({ error: "We could not read this sign. Try again with a clearer, closer photo." });
+    expect(JSON.stringify(log.mock.calls)).not.toContain("NO PARKING");
   });
 
   it("maps anything unexpected to 502", () => {
