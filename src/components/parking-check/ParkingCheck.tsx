@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { RULE_TYPE_COLOR, RULE_TYPE_LABEL, formatTimeWindow, formatDays } from "@/lib/parking-rules";
+import { RULE_TYPE_COLOR, RULE_TYPE_LABEL, ruleDetails } from "@/lib/parking-rules";
 import type { ParkingRule } from "@/lib/parking-rules";
 import { captureVideoFrame, CAPTURE_JPEG_QUALITY, CAPTURE_MIME_TYPE } from "@/lib/capture";
 import { isHalifaxLocation, OUTSIDE_SERVICE_AREA_MESSAGE } from "@/lib/validation";
+import { startLocationWatch } from "@/lib/geolocation";
+import type { LocationFix, LocationWatch } from "@/lib/geolocation";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -19,15 +21,21 @@ interface Result {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function getLocation(): Promise<{ latitude: number; longitude: number } | null> {
-  return new Promise((resolve) => {
-    if (!navigator.geolocation) { resolve(null); return; }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
-      ()    => resolve(null),   // silently resolve null on deny/timeout
-      { enableHighAccuracy: true, timeout: 8_000, maximumAge: 0 },
-    );
-  });
+/** Longest the answer waits for a location after the photo is taken. */
+const LOCATION_WAIT_MS = 4_000;
+
+/**
+ * Location is optional here: the answer is still given without one. The watch
+ * has been running since the camera opened, so this usually returns at once.
+ */
+async function settleLocation(watch: LocationWatch): Promise<LocationFix | null> {
+  try {
+    return await watch.settle({ timeoutMs: LOCATION_WAIT_MS });
+  } catch {
+    return null; // denied, unsupported or nothing arrived in time
+  } finally {
+    watch.stop();
+  }
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -35,6 +43,7 @@ function getLocation(): Promise<{ latitude: number; longitude: number } | null> 
 export default function ParkingCheck() {
   const videoRef  = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const watchRef  = useRef<LocationWatch | null>(null);
 
   const [status,  setStatus]  = useState<Status>("idle");
   const [result,  setResult]  = useState<Result | null>(null);
@@ -42,7 +51,7 @@ export default function ParkingCheck() {
   const [saved,   setSaved]   = useState(false);   // whether it reached sign_submissions
   const [error,   setError]   = useState<string | null>(null);
 
-  useEffect(() => () => stopStream(), []);
+  useEffect(() => () => { stopStream(); watchRef.current?.stop(); }, []);
 
   function stopStream() {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -64,6 +73,10 @@ export default function ParkingCheck() {
       });
       streamRef.current = stream;
       if (videoRef.current) videoRef.current.srcObject = stream;
+
+      // Start the GPS now so the answer does not have to wait for it later.
+      watchRef.current?.stop();
+      watchRef.current = startLocationWatch();
     } catch (e) {
       setStatus("idle");
       const name = e instanceof DOMException ? e.name : (e instanceof Error ? e.message : "");
@@ -92,9 +105,8 @@ export default function ParkingCheck() {
     setError(null);
 
     try {
-      // Get location first (~1s), then call API with both image + coords.
-      // Gemini dominates latency (~4s) so the sequential overhead is negligible.
-      const location = await getLocation();
+      const location = await settleLocation(watchRef.current ?? startLocationWatch());
+      watchRef.current = null;
 
       // The server refuses these too; checking here saves the upload.
       if (location && !isHalifaxLocation(location.latitude, location.longitude)) {
@@ -104,14 +116,24 @@ export default function ParkingCheck() {
       const res = await fetch("/api/can-i-park", {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ image: dataUrl, ...(location ?? {}) }),
+        body:    JSON.stringify({
+          image: dataUrl,
+          ...(location
+            ? {
+                latitude:  location.latitude,
+                longitude: location.longitude,
+                ...(location.accuracy !== null ? { accuracy: location.accuracy } : {}),
+              }
+            : {}),
+        }),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `Error ${res.status}`);
 
       setResult(data as Result);
-      setSaved(location !== null);
+      // The server says whether the photo really reached the review queue.
+      setSaved((data as { saved?: unknown }).saved === true);
       setStatus("result");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong. Try again.");
@@ -174,7 +196,7 @@ export default function ParkingCheck() {
         <p className="text-center text-xs text-gray-400">
           {saved
             ? "Your photo was saved and will help improve the parking map."
-            : "Location unavailable - answer shown but photo not saved to map."}
+            : "Answer shown. Your photo was not saved to the map."}
         </p>
 
         {/* Rules breakdown */}
@@ -196,17 +218,7 @@ export default function ParkingCheck() {
                       {rule.tow_away && " - Tow away"}
                     </p>
                     <p className="text-xs text-gray-500">
-                      {[
-                        rule.direction === "left"  ? "← Left"  : null,
-                        rule.direction === "right" ? "→ Right" : null,
-                        rule.time_window ? formatTimeWindow(rule.time_window) : "24/7",
-                        rule.days !== null ? formatDays(rule.days) : "Every day",
-                        rule.time_limit_minutes
-                          ? `${Math.floor(rule.time_limit_minutes / 60)}h${rule.time_limit_minutes % 60 > 0 ? ` ${rule.time_limit_minutes % 60}m` : ""} max`
-                          : null,
-                        rule.cost_per_hour != null ? `$${rule.cost_per_hour.toFixed(2)}/hr` : null,
-                        rule.permit_zone ? `Zone ${rule.permit_zone}` : null,
-                      ].filter(Boolean).join(" · ")}
+                      {ruleDetails(rule)}
                     </p>
                   </div>
                 </div>

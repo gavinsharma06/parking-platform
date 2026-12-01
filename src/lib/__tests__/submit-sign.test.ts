@@ -234,9 +234,24 @@ describe("quick check submission", () => {
     expectNothingStored();
   });
 
-  it("still answers when the submission cannot be saved", async () => {
+  it("says the photo was saved only when it was", async () => {
+    expect((await (await check({ image, ...halifax })).json()).saved).toBe(true);
+    expect((await (await check({ image })).json()).saved).toBe(false);
+  });
+
+  it("keeps the GPS accuracy with a saved quick check", async () => {
+    await check({ image, ...halifax, accuracy: 7.26 });
+
+    expect(mocks.insert.mock.calls[0][0].device_metadata).toMatchObject({ source: "quick_check", gpsAccuracyMetres: 7.3 });
+  });
+
+  it("still answers when the submission cannot be saved, and says it was not saved", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.upload.mockResolvedValue({ data: null, error: { message: "bucket unavailable" } });
-    expect((await check({ image, ...halifax })).status).toBe(200);
+    const result = await check({ image, ...halifax });
+
+    expect(result.status).toBe(200);
+    expect((await result.json()).saved).toBe(false);
   });
 });
 

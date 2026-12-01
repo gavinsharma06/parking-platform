@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SubmissionError, submitSign } from "@/lib/submissions";
-import { RULE_TYPE_COLOR, RULE_TYPE_LABEL, formatTimeWindow, formatDays } from "@/lib/parking-rules";
+import { RULE_TYPE_COLOR, RULE_TYPE_LABEL, ruleDetails } from "@/lib/parking-rules";
 import type { ExtractedParkingData, ParkingRule } from "@/lib/parking-rules";
 import { captureVideoFrame, CAPTURE_JPEG_QUALITY, CAPTURE_MIME_TYPE } from "@/lib/capture";
 import {
@@ -102,15 +102,12 @@ export default function SignCapture() {
     const canvas = captureVideoFrame(video);
     stopStream();
 
-    const blob = await new Promise<Blob | null>((res) =>
-      canvas.toBlob(res, CAPTURE_MIME_TYPE, CAPTURE_JPEG_QUALITY),
-    );
-    if (!blob) { setError("Failed to capture photo. Please try again."); setStatus("idle"); return; }
+    // One JPEG encode serves both the preview and the upload.
+    const dataUrl = canvas.toDataURL(CAPTURE_MIME_TYPE, CAPTURE_JPEG_QUALITY);
+    const base64  = dataUrl.split(",")[1];
+    if (!base64) { setError("Failed to capture photo. Please try again."); setStatus("idle"); return; }
 
-    const base64     = canvas.toDataURL(CAPTURE_MIME_TYPE, CAPTURE_JPEG_QUALITY).split(",")[1];
-    const previewUrl = URL.createObjectURL(blob);
-
-    setPhoto({ previewUrl, base64 });
+    setPhoto({ previewUrl: dataUrl, base64 });
     setStatus("locating");
     setError(null);
 
@@ -122,7 +119,6 @@ export default function SignCapture() {
       setLocation(await watch.settle());
       setStatus("ready");
     } catch (e) {
-      URL.revokeObjectURL(previewUrl);
       setPhoto(null);
       setStatus("idle");
       setError(locationErrorMessage(e));
@@ -134,10 +130,9 @@ export default function SignCapture() {
   // ── Step 3: retake, or try again for a more accurate location ─────────────
 
   const retake = useCallback(() => {
-    if (photo) URL.revokeObjectURL(photo.previewUrl);
     setPhoto(null); setLocation(null); setExtracted(null); setError(null);
     openCamera();
-  }, [photo, openCamera]);
+  }, [openCamera]);
 
   const retryLocation = useCallback(async () => {
     setError(null);
@@ -170,7 +165,6 @@ export default function SignCapture() {
         longitude:   location.longitude,
         accuracy:    location.accuracy,
       });
-      URL.revokeObjectURL(photo.previewUrl);
       setPhoto(null);
       setLocation(null);
       // Shown on the success screen. Null when the sign could not be read.
@@ -189,9 +183,8 @@ export default function SignCapture() {
   // ── Reset ─────────────────────────────────────────────────────────────────
 
   const reset = useCallback(() => {
-    if (photo) URL.revokeObjectURL(photo.previewUrl);
     setPhoto(null); setLocation(null); setExtracted(null); setError(null); setStatus("idle");
-  }, [photo]);
+  }, []);
 
   // ─── Success screen ───────────────────────────────────────────────────────
 
@@ -226,19 +219,7 @@ export default function SignCapture() {
                     {rule.tow_away && " - Tow away zone"}
                   </p>
                   <p className="text-xs text-gray-500">
-                    {[
-                      rule.direction === "left"  ? "← Left"  : null,
-                      rule.direction === "right" ? "→ Right" : null,
-                      rule.time_window ? formatTimeWindow(rule.time_window) : "24/7",
-                      rule.days !== null ? formatDays(rule.days) : "Every day",
-                      rule.time_limit_minutes
-                        ? `${Math.floor(rule.time_limit_minutes / 60)}h${rule.time_limit_minutes % 60 > 0 ? ` ${rule.time_limit_minutes % 60}m` : ""} max`
-                        : null,
-                      rule.cost_per_hour != null ? `$${rule.cost_per_hour.toFixed(2)}/hr` : null,
-                      rule.permit_zone ? `Zone ${rule.permit_zone}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {ruleDetails(rule)}
                   </p>
                 </div>
               </div>

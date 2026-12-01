@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { extractParkingData, geminiErrorResponse, isGeminiConfigured } from "@/lib/gemini";
+import { extractParkingData, geminiErrorResponse, isGeminiConfigured, SIGN_READER_UNAVAILABLE } from "@/lib/gemini";
 import { generateAnswer } from "@/lib/parking-answer";
 import { buildPrompt, fetchFewShotExamples } from "@/lib/training-examples";
 import { isHalifaxLocation, OUTSIDE_SERVICE_AREA_MESSAGE } from "@/lib/validation";
 import { enforceAiRateLimit, readImageRequest } from "@/lib/ai-guard";
-import { readCoordinates, saveSignSubmission } from "@/lib/sign-submissions";
+import { readCoordinates, readGpsAccuracy, saveSignSubmission } from "@/lib/sign-submissions";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
 
 export async function POST(req: NextRequest) {
@@ -13,7 +13,8 @@ export async function POST(req: NextRequest) {
   if (limited) return limited;
 
   if (!isGeminiConfigured()) {
-    return NextResponse.json({ error: "GEMINI_API_KEY is not set." }, { status: 503 });
+    console.error("[can-i-park] GEMINI_API_KEY is not set.");
+    return NextResponse.json({ error: SIGN_READER_UNAVAILABLE }, { status: 503 });
   }
 
   // ── Parse request body (size-capped; data URI prefix stripped) ─────────────
@@ -44,14 +45,23 @@ export async function POST(req: NextRequest) {
   // ── Save to sign_submissions (same pipeline as manual submit) ──────────────
   // Only when a location was sent. Non-fatal: the user still gets their answer
   // when the save fails.
+  let saved = false;
   if (location) {
-    await saveSignSubmission({
+    const gpsAccuracy = readGpsAccuracy(payload.body);
+    const result = await saveSignSubmission({
       imageBase64: base64Data,
       ...location,
-      deviceMetadata: { source: "quick_check", capturedAt: new Date().toISOString() },
+      deviceMetadata: {
+        source: "quick_check",
+        capturedAt: new Date().toISOString(),
+        ...(gpsAccuracy !== null ? { gpsAccuracyMetres: gpsAccuracy } : {}),
+      },
       extracted: parsed,
     });
+    saved = result.ok;
+    if (!result.ok) console.error("[can-i-park] Could not save the quick check:", result.reason);
   }
 
-  return NextResponse.json({ answer, can_park, rules: parsed.rules, confidence: parsed.confidence });
+  // `saved` lets the page say truthfully whether the photo reached the review queue.
+  return NextResponse.json({ answer, can_park, rules: parsed.rules, confidence: parsed.confidence, saved });
 }
