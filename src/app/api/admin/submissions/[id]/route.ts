@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireAdmin } from "@/lib/admin-route-guard";
+import { fillStreetName } from "@/lib/street-name";
 import { createServiceRoleClient } from "@/lib/supabase-server";
 import { parseExtractedParkingData } from "@/lib/parking-rules";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
@@ -94,5 +95,7 @@ export async function PATCH(
   if (review.status === "rejected") return NextResponse.json({ ok: true });
 
   await recordTrainingExample(supabase, id, review);
+  // Runs after the review is committed, so a slow or failed lookup cannot undo it.
+  await fillStreetName(supabase, review.parking_spot_id);
   return NextResponse.json({ ok: true, parking_spot_id: review.parking_spot_id, merged: review.merged });
 }
