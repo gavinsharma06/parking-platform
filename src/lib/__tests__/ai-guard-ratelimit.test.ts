@@ -101,7 +101,7 @@ describe("enforceAiRateLimit", () => {
   it("counts each route separately", async () => {
     for (let i = 0; i < 10; i++) await enforceAiRateLimit(request("203.0.113.7"), "can-i-park");
 
-    expect(await enforceAiRateLimit(request("203.0.113.7"), "analyse")).toBeNull();
+    expect(await enforceAiRateLimit(request("203.0.113.7"), "submit-sign")).toBeNull();
   });
 
   it("lets a logged-in admin make 30 requests in a minute", async () => {
