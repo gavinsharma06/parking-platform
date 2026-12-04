@@ -1,6 +1,6 @@
 import Link from "next/link";
 import Navbar from "@/components/layout/Navbar";
-import ParkingMap from "@/components/map/ParkingMap";
+import ParkingMapLoader from "@/components/map/ParkingMapLoader";
 
 const STEPS = [
   { icon: "🗺️", title: "Search a location", body: "Type any Halifax address or neighbourhood to pan the map." },
@@ -15,7 +15,7 @@ export default function Home() {
 
       {/* ── Full-screen map ─────────────────────────────────────────────── */}
       <section className="relative" style={{ height: "calc(100dvh - 60px)" }}>
-        <ParkingMap />
+        <ParkingMapLoader />
 
         {/* Scroll hint - only visible on larger screens where content exists below */}
         <div className="pointer-events-none absolute bottom-4 right-4 z-10 hidden rounded-full bg-white/80 px-3 py-1.5 text-xs text-gray-500 shadow-sm backdrop-blur-sm sm:block">

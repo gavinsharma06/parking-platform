@@ -216,6 +216,13 @@ export function formatTime(hhmm: string): string {
   return m === 0 ? `${hour}${period}` : `${hour}:${String(m).padStart(2, "0")}${period}`;
 }
 
+/** 90 → "1h 30m", 120 → "2h", 45 → "45m". */
+export function formatDuration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return [h > 0 ? `${h}h` : "", m > 0 ? `${m}m` : ""].filter(Boolean).join(" ");
+}
+
 export function formatTimeWindow(tw: TimeWindow): string {
   return `${formatTime(tw.start)}–${formatTime(tw.end)}`;
 }
@@ -229,6 +236,21 @@ export function formatDays(days: number[] | null): string {
   if (days.length === 2 && days.includes(0) && days.includes(6)) return "Sat–Sun";
   if (days.length === 1) return DAY_SHORT[days[0]];
   return days.map((d) => DAY_SHORT[d]).join(", ");
+}
+
+/** The detail line under a rule: direction, hours, days, limit, cost and zone. */
+export function ruleDetails(rule: ParkingRule): string {
+  return [
+    rule.direction === "left"  ? "← Left"  : null,
+    rule.direction === "right" ? "→ Right" : null,
+    rule.time_window ? formatTimeWindow(rule.time_window) : "24/7",
+    formatDays(rule.days),
+    rule.time_limit_minutes ? `${formatDuration(rule.time_limit_minutes)} max` : null,
+    rule.cost_per_hour != null ? `$${rule.cost_per_hour.toFixed(2)}/hr` : null,
+    rule.permit_zone ? `Zone ${rule.permit_zone}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function ruleLabel(rule: ParkingRule): string {
@@ -252,11 +274,7 @@ export function ruleLabel(rule: ParkingRule): string {
   if (rule.direction === "right") parts.push("→ Right");
   if (rule.time_window)         parts.push(formatTimeWindow(rule.time_window));
   if (rule.days)                parts.push(formatDays(rule.days));
-  if (rule.time_limit_minutes) {
-    const h = Math.floor(rule.time_limit_minutes / 60);
-    const m = rule.time_limit_minutes % 60;
-    parts.push(`${h > 0 ? `${h}h` : ""}${m > 0 ? `${m}m` : ""} max`);
-  }
+  if (rule.time_limit_minutes) parts.push(`${formatDuration(rule.time_limit_minutes)} max`);
   if (rule.cost_per_hour)       parts.push(`$${rule.cost_per_hour.toFixed(2)}/hr`);
   if (rule.permit_zone)         parts.push(`Zone ${rule.permit_zone}`);
 

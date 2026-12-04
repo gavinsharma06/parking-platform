@@ -135,7 +135,9 @@ export async function extractParkingData(
         { inlineData: { mimeType: SIGN_IMAGE_MIME_TYPE, data: imageBase64 } },
         { text: prompt },
       ],
-      config: { thinkingConfig: { thinkingLevel } },
+      // JSON mode: the model answers with a JSON document, not prose or a
+      // fenced block. The shape is still checked by parseSignResponse.
+      config: { thinkingConfig: { thinkingLevel }, responseMimeType: "application/json" },
     });
     text = result.text ?? "";
   } catch (err) {
@@ -145,17 +147,27 @@ export async function extractParkingData(
   return parseSignResponse(text);
 }
 
-/** HTTP status and JSON body a route should return for an extraction failure. */
+export const SIGN_READER_UNAVAILABLE = "Sign reading is not available right now. Please try again later.";
+
+/**
+ * HTTP status and JSON body a route should return for an extraction failure.
+ *
+ * The body is safe to show to anyone. The provider's own error text (model
+ * names, quota and key details) is logged here and never sent to the browser,
+ * and the model's raw answer is not logged because it can contain sign text.
+ */
 export function geminiErrorResponse(err: unknown): {
   status: number;
-  body: { error: string; raw?: string };
+  body: { error: string };
 } {
   if (err instanceof GeminiNotConfiguredError) {
-    return { status: 503, body: { error: err.message } };
+    console.error("[gemini] GEMINI_API_KEY is not set.");
+    return { status: 503, body: { error: SIGN_READER_UNAVAILABLE } };
   }
   if (err instanceof GeminiResponseError) {
-    return { status: 500, body: { error: err.message, raw: err.raw } };
+    console.error("[gemini] The model's answer was not valid parking data.");
+    return { status: 502, body: { error: "We could not read this sign. Try again with a clearer, closer photo." } };
   }
-  const message = err instanceof Error ? err.message : String(err);
-  return { status: 502, body: { error: `Gemini API error: ${message}` } };
+  console.error("[gemini] Request failed:", err instanceof Error ? err.message : String(err));
+  return { status: 502, body: { error: SIGN_READER_UNAVAILABLE } };
 }

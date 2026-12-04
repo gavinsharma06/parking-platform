@@ -56,7 +56,7 @@ describe("Upstash REST credentials", () => {
     },
   ])("uses the $name", async ({ env, selected }) => {
     expect(await checkRateLimit(env)).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // minute and day windows
     for (const [url, options] of fetchMock.mock.calls) {
       expect(new URL(String(url)).origin).toBe(`https://${selected}.example.test`);
       expect(new Headers(options?.headers).get("authorization")).toBe(`Bearer ${selected}-test-token`);
@@ -94,6 +94,6 @@ describe("Upstash REST credentials", () => {
     expect((await checkRateLimit({ ...vercel, KV_REST_API_URL: "invalid-rest-url" }))?.status).toBe(503);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(console.error).toHaveBeenCalledOnce();
-    expect(console.error).toHaveBeenCalledWith("[rate-limit] Upstash check failed:", "can-i-park");
+    expect(console.error).toHaveBeenCalledWith("[rate-limit] Upstash check failed:", "can-i-park:public");
   });
 });

@@ -1,4 +1,4 @@
-import type { Duration } from "@upstash/ratelimit";
+import type { RateWindow } from "./rate-limit-guard";
 
 // ─── Limits for the public AI endpoints ───────────────────────────────────────
 // Every value has a default and can be overridden per environment with an env
@@ -11,6 +11,7 @@ const DEFAULTS = {
   AI_RATE_LIMIT_PER_DAY:          50,
   AI_ADMIN_RATE_LIMIT_PER_MINUTE: 60,
   AI_ADMIN_RATE_LIMIT_PER_DAY:    500,
+  AI_GLOBAL_RATE_LIMIT_PER_DAY:   1000,
   AI_MAX_BODY_BYTES:              4 * MB,
   AI_MAX_IMAGE_BYTES:             3 * MB,
 } as const;
@@ -25,15 +26,13 @@ function readLimit(name: LimitName): number {
   return Number.isInteger(value) && value > 0 ? value : DEFAULTS[name];
 }
 
-export type RateWindow = {
-  name: "minute" | "day";
-  max: number;
-  window: Duration;
-};
+export type { RateWindow };
 
 export type AiLimits = {
   public: RateWindow[];
   admin: RateWindow[];
+  /** Shared by all public callers together, whatever their IP. */
+  global: RateWindow[];
   maxBodyBytes: number;
   maxImageBytes: number;
 };
@@ -47,6 +46,9 @@ export function getAiLimits(): AiLimits {
     admin: [
       { name: "minute", max: readLimit("AI_ADMIN_RATE_LIMIT_PER_MINUTE"), window: "1 m" },
       { name: "day",    max: readLimit("AI_ADMIN_RATE_LIMIT_PER_DAY"),    window: "1 d" },
+    ],
+    global: [
+      { name: "day", max: readLimit("AI_GLOBAL_RATE_LIMIT_PER_DAY"), window: "1 d" },
     ],
     maxBodyBytes:  readLimit("AI_MAX_BODY_BYTES"),
     maxImageBytes: readLimit("AI_MAX_IMAGE_BYTES"),

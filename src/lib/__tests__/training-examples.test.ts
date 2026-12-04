@@ -104,8 +104,10 @@ describe("buildFewShotBlock", () => {
   it("embeds the approved JSON output in each example", () => {
     const block = buildFewShotBlock([makeExample()]);
     // Key fields from BASE_DATA should appear in the block
-    expect(block).toContain('"rule_type": "no_parking"');
-    expect(block).toContain('"confidence": 0.95');
+    expect(block).toContain('"rule_type":"no_parking"');
+    expect(block).toContain('"confidence":0.95');
+    // Compact JSON: no indentation spent on every request.
+    expect(block).not.toContain('\n  "');
   });
 
   it("trims leading/trailing whitespace from raw_text", () => {
@@ -169,6 +171,6 @@ describe("buildPrompt", () => {
   it("includes example content in the full prompt", () => {
     const prompt = buildPrompt([makeExample({ raw_text: "STREET CLEANING THU 12AM-8AM" })]);
     expect(prompt).toContain("STREET CLEANING THU 12AM-8AM");
-    expect(prompt).toContain('"rule_type": "no_parking"');
+    expect(prompt).toContain('"rule_type":"no_parking"');
   });
 });
