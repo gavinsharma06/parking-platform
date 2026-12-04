@@ -11,6 +11,7 @@ const DEFAULTS = {
   AI_RATE_LIMIT_PER_DAY:          50,
   AI_ADMIN_RATE_LIMIT_PER_MINUTE: 60,
   AI_ADMIN_RATE_LIMIT_PER_DAY:    500,
+  AI_GLOBAL_RATE_LIMIT_PER_DAY:    1000,
   AI_MAX_BODY_BYTES:              4 * MB,
   AI_MAX_IMAGE_BYTES:             3 * MB,
 } as const;
@@ -34,6 +35,7 @@ export type RateWindow = {
 export type AiLimits = {
   public: RateWindow[];
   admin: RateWindow[];
+  publicDailyBudget: number;
   maxBodyBytes: number;
   maxImageBytes: number;
 };
@@ -48,6 +50,7 @@ export function getAiLimits(): AiLimits {
       { name: "minute", max: readLimit("AI_ADMIN_RATE_LIMIT_PER_MINUTE"), window: "1 m" },
       { name: "day",    max: readLimit("AI_ADMIN_RATE_LIMIT_PER_DAY"),    window: "1 d" },
     ],
+    publicDailyBudget: readLimit("AI_GLOBAL_RATE_LIMIT_PER_DAY"),
     maxBodyBytes:  readLimit("AI_MAX_BODY_BYTES"),
     maxImageBytes: readLimit("AI_MAX_IMAGE_BYTES"),
   };

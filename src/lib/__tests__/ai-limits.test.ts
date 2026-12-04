@@ -13,6 +13,7 @@ const LIMIT_ENV_VARS = [
   "AI_RATE_LIMIT_PER_DAY",
   "AI_ADMIN_RATE_LIMIT_PER_MINUTE",
   "AI_ADMIN_RATE_LIMIT_PER_DAY",
+  "AI_GLOBAL_RATE_LIMIT_PER_DAY",
   "AI_MAX_BODY_BYTES",
   "AI_MAX_IMAGE_BYTES",
 ];
@@ -35,17 +36,20 @@ describe("getAiLimits", () => {
     expect(maxOf(limits.public, "day")).toBe(50);
     expect(maxOf(limits.admin, "minute")).toBe(60);
     expect(maxOf(limits.admin, "day")).toBe(500);
+    expect(limits.publicDailyBudget).toBe(1000);
     expect(limits.maxBodyBytes).toBe(4 * 1024 * 1024);
     expect(limits.maxImageBytes).toBe(3 * 1024 * 1024);
   });
 
   it("reads overrides from the environment", () => {
     process.env.AI_RATE_LIMIT_PER_MINUTE = "3";
+    process.env.AI_GLOBAL_RATE_LIMIT_PER_DAY = "12";
     process.env.AI_MAX_IMAGE_BYTES = "1000";
 
     const limits = getAiLimits();
 
     expect(maxOf(limits.public, "minute")).toBe(3);
+    expect(limits.publicDailyBudget).toBe(12);
     expect(limits.maxImageBytes).toBe(1000);
   });
 
