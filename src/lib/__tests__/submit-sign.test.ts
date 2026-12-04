@@ -217,11 +217,18 @@ describe("quick check submission", () => {
     });
   });
 
+  it("answers without a location and stores nothing", async () => {
+    expect((await check({ image })).status).toBe(200);
+    expectNothingStored();
+  });
+
   it.each([
-    ["without a location", { image }],
-    ["with coordinates that are not on the globe", { image, latitude: 500, longitude: -63.5752 }],
-  ])("answers %s but stores nothing", async (_label, body) => {
-    expect((await check(body)).status).toBe(200);
+    { latitude: 500, longitude: -63.5752 },
+    { latitude: 44.6488 },
+    { latitude: "44.6488", longitude: -63.5752 },
+  ])("rejects invalid coordinates before reading or saving the photo", async (coordinates) => {
+    expect((await check({ image, ...coordinates })).status).toBe(400);
+    expect(mocks.extract).not.toHaveBeenCalled();
     expectNothingStored();
   });
 
