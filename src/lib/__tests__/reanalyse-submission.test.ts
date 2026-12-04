@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   download: vi.fn(),
   update: vi.fn(),
   saved: vi.fn(),
+  review: vi.fn(),
+  insertExample: vi.fn(),
   filters: [] as [string, unknown][],
 }));
 
@@ -29,7 +31,9 @@ vi.mock("@/lib/training-examples", () => ({
 }));
 vi.mock("@/lib/supabase-server", () => ({
   createServiceRoleClient: () => ({
+    rpc: mocks.review,
     from: () => ({
+      insert: mocks.insertExample,
       select: () => ({ eq: () => ({ maybeSingle: mocks.lookup }) }),
       update: (values: unknown) => {
         mocks.update(values);
@@ -48,6 +52,7 @@ vi.mock("@/lib/supabase-server", () => ({
 }));
 
 import { POST } from "@/app/api/admin/submissions/[id]/reanalyse/route";
+import { PATCH } from "@/app/api/admin/submissions/[id]/route";
 
 const id = "10000000-0000-0000-0000-000000000001";
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
@@ -78,6 +83,46 @@ beforeEach(() => {
 });
 
 describe("submission re-analysis", () => {
+  it("lets a reviewer re-analyse and approve a pending submission in the old format", async () => {
+    const currentExtraction = {
+      ...extraction,
+      parking_type: "no_parking",
+      rules: [{
+        rule_type: "no_parking", is_prohibited: true, days: null, time_window: null,
+        time_limit_minutes: null, cost_per_hour: null, permit_zone: null, tow_away: false,
+        direction: null, raw_text: "NO PARKING",
+      }],
+    };
+    const submission = {
+      status: "pending_review",
+      image_path: "submissions/a.jpg",
+      extracted_data: { raw_text: "NO PARKING" } as unknown,
+    };
+    mocks.lookup.mockImplementation(async () => ({ data: submission, error: null }));
+    mocks.extract.mockResolvedValue(currentExtraction);
+    mocks.update.mockImplementation(({ extracted_data }) => { submission.extracted_data = extracted_data; });
+    mocks.review.mockImplementation(async () => ({
+      data: { ...submission, status: "approved", parking_spot_id: "spot-id", merged: false },
+      error: null,
+    }));
+    mocks.insertExample.mockResolvedValue({ error: null });
+    const approve = () => PATCH(new NextRequest(`http://localhost/api/admin/submissions/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ action: "approve" }),
+    }), { params: Promise.resolve({ id }) });
+
+    const legacyApproval = await approve();
+    expect(legacyApproval.status).toBe(422);
+    expect(await legacyApproval.json()).toEqual({ error: expect.stringContaining("Re-analyse photo with Gemini") });
+    expect(mocks.review).not.toHaveBeenCalled();
+
+    expect((await reanalyse()).status).toBe(200);
+    const approval = await approve();
+    expect(approval.status).toBe(200);
+    expect(await approval.json()).toEqual({ ok: true, parking_spot_id: "spot-id", merged: false });
+    expect(mocks.insertExample).toHaveBeenCalledWith(expect.objectContaining({ approved_extracted_data: currentExtraction }));
+  });
+
   it("re-reads the stored photo and saves the new extraction", async () => {
     const result = await reanalyse();
 
