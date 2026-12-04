@@ -7,13 +7,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 const LOOKUP_TIMEOUT_MS = 3_000;
 const MAX_STREET_NAME_LENGTH = 120;
 
-/**
- * Token for server-side Mapbox calls. A public token restricted to the site's
- * URLs is refused when called from a server, so MAPBOX_SERVER_TOKEN can hold an
- * unrestricted one. It falls back to the public map token.
- */
 function getMapboxToken(): string | null {
-  return process.env.MAPBOX_SERVER_TOKEN?.trim() || process.env.NEXT_PUBLIC_MAPBOX_TOKEN?.trim() || null;
+  return process.env.MAPBOX_SERVER_TOKEN?.trim() || null;
 }
 
 /**
@@ -25,32 +20,31 @@ export async function reverseGeocodeStreet(latitude: number, longitude: number):
   if (!token || !Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
 
   try {
-    const res = await fetch(
-      `https://api.mapbox.com/geocoding/v5/mapbox.places/${longitude},${latitude}.json` +
-        `?types=address&limit=1&access_token=${encodeURIComponent(token)}`,
-      { signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) },
-    );
+    const url = new URL("https://api.mapbox.com/search/geocode/v6/reverse");
+    url.search = new URLSearchParams({
+      longitude: String(longitude),
+      latitude: String(latitude),
+      types: "address",
+      limit: "1",
+      permanent: "true",
+      access_token: token,
+    }).toString();
+    const res = await fetch(url.toString(), { signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) });
     if (!res.ok) {
       // Status only: the request URL carries the token.
       console.error("[street-name] Mapbox lookup failed with status", res.status);
       return null;
     }
 
-    const data: unknown = await res.json();
-    const feature = (data as { features?: unknown[] } | null)?.features?.[0] as
-      | { text?: unknown; place_name?: unknown }
-      | undefined;
-
-    // For an address result `text` is the street and `place_name` starts with
-    // the house number, so prefer `text`.
-    const street =
-      typeof feature?.text === "string" && feature.text.trim()
-        ? feature.text
-        : typeof feature?.place_name === "string"
-          ? feature.place_name.split(",")[0].replace(/^\d+[A-Za-z]?\s+/, "")
-          : "";
-
-    return street.trim().slice(0, MAX_STREET_NAME_LENGTH) || null;
+    const data = await res.json() as {
+      features?: { properties?: { context?: {
+        street?: { name?: unknown };
+        address?: { street_name?: unknown };
+      } } }[];
+    } | null;
+    const context = data?.features?.[0]?.properties?.context;
+    const street = context?.street?.name ?? context?.address?.street_name;
+    return typeof street === "string" ? street.trim().slice(0, MAX_STREET_NAME_LENGTH) || null : null;
   } catch {
     console.error("[street-name] Mapbox lookup could not be completed");
     return null;

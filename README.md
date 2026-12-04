@@ -141,7 +141,7 @@ Open [http://localhost:3000](http://localhost:3000). Run the tests with `npm tes
 | Variable | Required | Description |
 |---|---|---|
 | `NEXT_PUBLIC_MAPBOX_TOKEN` | Yes | Mapbox public token. Must start with `pk.` |
-| `MAPBOX_SERVER_TOKEN` | No | Mapbox token for the street name lookup that runs when a submission is approved. Set it only when the public token is restricted to the site's URLs, since Mapbox refuses a restricted token on server-side calls. Defaults to the public token |
+| `MAPBOX_SERVER_TOKEN` | For street lookup | Server-only token from a Mapbox account with [permanent geocoding access](https://docs.mapbox.com/api/search/geocoding/#storing-geocoding-results). With no token, admins can still name spots manually |
 | `CRON_SECRET` | Production | Random string of 32+ characters. Protects `/api/health` |
 | `NEXT_PUBLIC_PARKING_TIME_ZONE` | No | IANA timezone the parking rules are evaluated in. Defaults to `America/Halifax` |
 | `GEMINI_API_KEY` | Yes | Server-side key for reading sign photos |
