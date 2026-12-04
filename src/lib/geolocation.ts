@@ -126,6 +126,7 @@ export function startLocationWatch(
         if (!geolocation) { reject(new LocationError("unsupported")); return; }
 
         let timer: ReturnType<typeof setTimeout> | null = null;
+        const fixAtCapture = pickBestFix(fixes);
 
         const finish = (outcome: LocationFix | LocationError) => {
           if (timer !== null) clearTimeout(timer);
@@ -141,7 +142,7 @@ export function startLocationWatch(
         }
 
         listeners.add(check);
-        timer = setTimeout(() => finish(pickBestFix(fixes) ?? new LocationError("unavailable")), timeoutMs);
+        timer = setTimeout(() => finish(pickBestFix(fixes) ?? fixAtCapture ?? new LocationError("unavailable")), timeoutMs);
         check();
       });
     },

@@ -172,16 +172,28 @@ describe("startLocationWatch", () => {
     await expect(settling).resolves.toMatchObject({ accuracy: 60 });
   });
 
-  it("does not use a reading that went stale while waiting", async () => {
+  it("keeps a coarse reading that was fresh at capture if no other reading arrives", async () => {
     const fake = fakeGeolocation();
     const watch = startLocationWatch(fake.geolocation);
     fake.report(60);
 
-    const settling = watch.settle({ timeoutMs: MAX_FIX_AGE_MS + 2000 });
-    const outcome = settling.catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(MAX_FIX_AGE_MS + 2000);
+    const settling = watch.settle();
+    const result = expect(settling).resolves.toMatchObject({ accuracy: 60 });
+    await vi.advanceTimersByTimeAsync(LOCATION_TIMEOUT_MS);
 
-    expect(await outcome).toMatchObject({ name: "LocationError", reason: "unavailable" });
+    await result;
+  });
+
+  it("does not fall back to a reading that was already stale at capture", async () => {
+    const fake = fakeGeolocation();
+    const watch = startLocationWatch(fake.geolocation);
+    fake.report(60);
+    await vi.advanceTimersByTimeAsync(MAX_FIX_AGE_MS + 1);
+
+    const result = expect(watch.settle()).rejects.toMatchObject({ reason: "unavailable" });
+    await vi.advanceTimersByTimeAsync(LOCATION_TIMEOUT_MS);
+
+    await result;
   });
 
   it("rejects straight away when permission is denied", async () => {
