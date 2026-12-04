@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { uploadSignSubmission } from "@/lib/submissions";
+import { SubmissionError, submitSign } from "@/lib/submissions";
 import { RULE_TYPE_COLOR, RULE_TYPE_LABEL, formatTimeWindow, formatDays } from "@/lib/parking-rules";
 import type { ExtractedParkingData, ParkingRule } from "@/lib/parking-rules";
 import { captureVideoFrame, CAPTURE_JPEG_QUALITY, CAPTURE_MIME_TYPE } from "@/lib/capture";
@@ -9,7 +9,6 @@ import {
   describeAccuracy,
   isPoorAccuracy,
   LocationError,
-  roundAccuracy,
   startLocationWatch,
 } from "@/lib/geolocation";
 import type { LocationFix, LocationWatch } from "@/lib/geolocation";
@@ -21,12 +20,10 @@ type Status =
   | "camera"
   | "locating"
   | "ready"
-  | "analysing"
   | "submitting"
   | "success";
 
 interface Photo {
-  blob: Blob;
   previewUrl: string;
   base64: string;
 }
@@ -37,19 +34,6 @@ function locationErrorMessage(e: unknown): string {
   return e instanceof LocationError && e.reason === "denied"
     ? "Location permission denied. We need your position to pin the sign. Allow location access and try again."
     : "Could not get your location. Make sure location services are enabled, then try again.";
-}
-
-async function fetchAnalysis(base64: string): Promise<ExtractedParkingData> {
-  const res = await fetch("/api/analyse-sign", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image: base64 }),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error((data as { error?: string }).error ?? `Server error ${res.status}`);
-  }
-  return res.json();
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -126,7 +110,7 @@ export default function SignCapture() {
     const base64     = canvas.toDataURL(CAPTURE_MIME_TYPE, CAPTURE_JPEG_QUALITY).split(",")[1];
     const previewUrl = URL.createObjectURL(blob);
 
-    setPhoto({ blob, previewUrl, base64 });
+    setPhoto({ previewUrl, base64 });
     setStatus("locating");
     setError(null);
 
@@ -172,44 +156,33 @@ export default function SignCapture() {
     }
   }, []);
 
-  // ── Step 4: submit - analyses then uploads in one action ──────────────────
+  // ── Step 4: submit - the server reads the sign and stores the submission ──
 
   const submit = useCallback(async () => {
     if (!photo || !location) return;
     setError(null);
-
-    // Analyse first
-    setStatus("analysing");
-    let analysedData: ExtractedParkingData | null = null;
-    try {
-      analysedData = await fetchAnalysis(photo.base64);
-      setExtracted(analysedData);
-    } catch {
-      // Analysis failed - proceed without OCR data
-    }
-
-    // Upload
     setStatus("submitting");
+
     try {
-      await uploadSignSubmission({
-        imageBlob:  photo.blob,
-        latitude:   location.latitude,
-        longitude:  location.longitude,
-        deviceMetadata: {
-          userAgent:  navigator.userAgent,
-          capturedAt: new Date().toISOString(),
-          ...(location.accuracy !== null ? { gpsAccuracyMetres: roundAccuracy(location.accuracy)! } : {}),
-        },
-        extractedData: analysedData ?? undefined,
+      const rules = await submitSign({
+        imageBase64: photo.base64,
+        latitude:    location.latitude,
+        longitude:   location.longitude,
+        accuracy:    location.accuracy,
       });
       URL.revokeObjectURL(photo.previewUrl);
       setPhoto(null);
       setLocation(null);
-      // Keep `extracted` - success screen shows it
+      // Shown on the success screen. Null when the sign could not be read.
+      setExtracted(rules);
       setStatus("success");
-    } catch {
+    } catch (e) {
       setStatus("ready");
-      setError("Upload failed. Check your connection and try again.");
+      setError(
+        e instanceof SubmissionError
+          ? e.message
+          : "Upload failed. Check your connection and try again.",
+      );
     }
   }, [photo, location]);
 
@@ -283,7 +256,7 @@ export default function SignCapture() {
     );
   }
 
-  const showPreview = photo && ["locating", "ready", "analysing", "submitting"].includes(status);
+  const showPreview = photo && ["locating", "ready", "submitting"].includes(status);
 
   return (
     <div className="flex flex-col gap-5">
@@ -316,8 +289,7 @@ export default function SignCapture() {
         )}
 
         {status === "locating"   && <Overlay label="Getting your location…" />}
-        {status === "analysing"  && <Overlay label="Reading the sign…" />}
-        {status === "submitting" && <Overlay label="Uploading…" />}
+        {status === "submitting" && <Overlay label="Reading the sign and uploading…" />}
       </div>
 
       {/* ── Error ─────────────────────────────────────────────────────────── */}
@@ -390,9 +362,9 @@ export default function SignCapture() {
         </div>
       )}
 
-      {(status === "locating" || status === "analysing" || status === "submitting") && (
+      {(status === "locating" || status === "submitting") && (
         <button disabled className="w-full cursor-not-allowed rounded-full bg-indigo-400 py-3 text-sm font-semibold text-white">
-          {status === "locating" ? "Getting location…" : status === "analysing" ? "Reading sign…" : "Uploading…"}
+          {status === "locating" ? "Getting location…" : "Submitting…"}
         </button>
       )}
     </div>

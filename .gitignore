@@ -65,7 +65,6 @@ coverage/
 # Claude / AI
 # ------------------------------
 CLAUDE.md
-AGENTS.md.claude/
 .claude/
 
 certificates
