@@ -16,8 +16,6 @@ Photograph a Halifax parking sign and Park Off reads the rules, then shows on a 
 
 ## Roadmap
 
-What is not there yet, plainly:
-
 - **No user accounts.** Anyone can submit. There is no way to follow your own submissions or build a reputation.
 - **No custom sign model.** Signs are read by a general Gemini vision model guided by examples from approved submissions, not by a classifier trained on Halifax signs.
 - **Coverage is a few zones.** Community data is limited to the areas the team has walked. Most of the city shows only the imported open data.
@@ -53,10 +51,10 @@ A photo goes from the phone to a Next.js route, which checks the rate limit and 
 
 - **Time-aware rule engine.** Signs are stored as data, not as a status: each rule has a type, days, a time window and a direction. `src/lib/parking-rules.ts` evaluates them for any instant, in Halifax time whatever timezone the server or the visitor is in, and resolves conflicts by priority, so a tow-away rule beats a paid one. The same module drives the map colours and the Can I Park Here answer.
 - **Merging on approve.** Two photos of the same pole should not make two spots. Approval runs in one Postgres function, `review_sign_submission`, which finds a spot within 15 m with PostGIS, merges the rules without duplicating ones that differ only in wording, and takes a lock so two reviewers cannot approve the same submission twice.
-- **Example-based prompting.** Every approved submission is saved as a training example. The newest five are added to the Gemini prompt as worked examples, so the reader improves as admins review, without training a model.
+- **Example-based prompting.** Approvals with extracted rules and sign text can become examples. The Gemini prompt uses up to five recent examples.
 - **Signed admin sessions.** Admin sessions are HMAC-SHA256 signed tokens made with the Web Crypto API, with no session store. They are verified in the proxy and again in every admin route.
 - **Cost controls.** The routes that call Gemini are rate limited per IP with a separate allowance for admins, cap the request and image size before any AI call, and fail closed in production when the limiter is unreachable.
-- **Tested.** Around 180 Vitest tests cover the rule engine, timezone handling, the review route, the AI guards and the Gemini response parser. GitHub Actions runs lint, tests, the type check and a production build on every pull request.
+- **Tests.** Vitest covers the rule engine, timezone handling, the review route, rate limits and the Gemini response parser. GitHub Actions runs lint, tests, TypeScript and a production build for pull requests targeting `main`.
 
 ## Tech stack
 
