@@ -3,7 +3,7 @@ import { extractParkingData, geminiErrorResponse, isGeminiConfigured, SIGN_READE
 import { generateAnswer } from "@/lib/parking-answer";
 import { buildPrompt, fetchFewShotExamples } from "@/lib/training-examples";
 import { isHalifaxLocation, OUTSIDE_SERVICE_AREA_MESSAGE } from "@/lib/validation";
-import { enforceAiRateLimit, readImageRequest } from "@/lib/ai-guard";
+import { enforceAiRateLimit, enforcePublicAiBudget, readImageRequest } from "@/lib/ai-guard";
 import { readCoordinates, readGpsAccuracy, saveSignSubmission } from "@/lib/sign-submissions";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
 
@@ -32,6 +32,9 @@ export async function POST(req: NextRequest) {
   if (location && !isHalifaxLocation(location.latitude, location.longitude)) {
     return NextResponse.json({ error: OUTSIDE_SERVICE_AREA_MESSAGE }, { status: 422 });
   }
+
+  const overBudget = await enforcePublicAiBudget(req);
+  if (overBudget) return overBudget;
 
   let parsed: ExtractedParkingData;
   try {

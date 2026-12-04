@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const mocks = vi.hoisted(() => ({
-  rateLimit: vi.fn(), configured: vi.fn(), extract: vi.fn(),
+  rateLimit: vi.fn(), budget: vi.fn(), configured: vi.fn(), extract: vi.fn(),
   bucket: vi.fn(), upload: vi.fn(), remove: vi.fn(), table: vi.fn(), insert: vi.fn(),
 }));
 vi.mock("@/lib/ai-guard", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/ai-guard")>(),
   enforceAiRateLimit: mocks.rateLimit,
+  enforcePublicAiBudget: mocks.budget,
 }));
 vi.mock("@/lib/training-examples", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/training-examples")>(),
@@ -59,6 +60,7 @@ let errorLog: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.rateLimit.mockResolvedValue(null);
+  mocks.budget.mockResolvedValue(null);
   mocks.configured.mockReturnValue(true);
   mocks.extract.mockResolvedValue(serverExtraction);
   mocks.bucket.mockReturnValue({ upload: mocks.upload, remove: mocks.remove });
@@ -128,6 +130,7 @@ describe("sign submission", () => {
 
     expect(result.status).toBe(422);
     expect((await result.json()).error).toContain("outside the Halifax");
+    expect(mocks.budget).not.toHaveBeenCalled();
     expect(mocks.extract).not.toHaveBeenCalled();
     expectNothingStored();
   });
@@ -237,6 +240,7 @@ describe("quick check submission", () => {
 
     expect(result.status).toBe(422);
     expect((await result.json()).error).toContain("outside the Halifax");
+    expect(mocks.budget).not.toHaveBeenCalled();
     expect(mocks.extract).not.toHaveBeenCalled();
     expectNothingStored();
   });
@@ -250,6 +254,14 @@ describe("quick check submission", () => {
     await check({ image, ...halifax, accuracy: 7.26 });
 
     expect(mocks.insert.mock.calls[0][0].device_metadata).toMatchObject({ source: "quick_check", gpsAccuracyMetres: 7.3 });
+  });
+
+  it("checks the daily budget before reading or saving a valid photo", async () => {
+    mocks.budget.mockResolvedValue(NextResponse.json({}, { status: 429 }));
+    expect((await check({ image, ...halifax })).status).toBe(429);
+    expect((await submit({ image, ...halifax })).status).toBe(429);
+    expect(mocks.extract).not.toHaveBeenCalled();
+    expectNothingStored();
   });
 
   it("still answers when the submission cannot be saved, and says it was not saved", async () => {

@@ -35,7 +35,7 @@ vi.mock("../ratelimit", () => ({
 }));
 
 import { ADMIN_AUTH_COOKIE, createAdminSessionToken } from "../admin-auth";
-import { enforceAiRateLimit } from "../ai-guard";
+import { enforceAiRateLimit, enforcePublicAiBudget } from "../ai-guard";
 
 const ENV_VARS = ["VERCEL_ENV", "ADMIN_SESSION_SECRET", "ADMIN_GAVIN_PASSWORD", "AI_GLOBAL_RATE_LIMIT_PER_DAY"];
 const saved: Record<string, string | undefined> = {};
@@ -92,21 +92,15 @@ describe("enforceAiRateLimit", () => {
     expect(dayCalls).toHaveLength(10);
   });
 
-  it("does not spend the site-wide budget on a request blocked by its own limit", async () => {
-    for (let i = 0; i < 11; i++) await enforceAiRateLimit(request("203.0.113.7"), "can-i-park");
-
-    expect(fake.calls.filter((c) => c.name === "ai:global:day")).toHaveLength(10);
-  });
-
   it("stops public requests from any IP once the site-wide daily budget is used up", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     process.env.AI_GLOBAL_RATE_LIMIT_PER_DAY = "3";
 
     // Three different addresses, each well inside its own limits.
     for (const ip of ["203.0.113.1", "203.0.113.2", "203.0.113.3"]) {
-      expect(await enforceAiRateLimit(request(ip), "can-i-park")).toBeNull();
+      expect(await enforcePublicAiBudget(request(ip))).toBeNull();
     }
-    const blocked = await enforceAiRateLimit(request("203.0.113.4"), "submit-sign");
+    const blocked = await enforcePublicAiBudget(request("203.0.113.4"));
 
     expect(blocked?.status).toBe(429);
     expect((await blocked?.json()).error).toContain("limit for today");
@@ -116,10 +110,10 @@ describe("enforceAiRateLimit", () => {
   it("lets an admin through after the site-wide budget is used up", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     process.env.AI_GLOBAL_RATE_LIMIT_PER_DAY = "1";
-    await enforceAiRateLimit(request("203.0.113.1"), "can-i-park");
-    expect((await enforceAiRateLimit(request("203.0.113.2"), "can-i-park"))?.status).toBe(429);
+    await enforcePublicAiBudget(request("203.0.113.1"));
+    expect((await enforcePublicAiBudget(request("203.0.113.2")))?.status).toBe(429);
 
-    expect(await enforceAiRateLimit(request("203.0.113.3", await adminCookie()), "reanalyse")).toBeNull();
+    expect(await enforcePublicAiBudget(request("203.0.113.3", await adminCookie()))).toBeNull();
     expect(fake.calls.filter((c) => c.name === "ai:global:day")).toHaveLength(2);
   });
 

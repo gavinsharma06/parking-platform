@@ -178,10 +178,11 @@ Sign-in attempts are rate limited through Upstash, so the Upstash credentials de
 
 `/api/submit-sign` and `/api/can-i-park` are the only public routes that call the AI model or store photos. Each request passes these gates in order and stops at the first one it fails:
 
-1. **Rate limit** per IP, or per admin, through Upstash. Public requests that pass also count against one site-wide daily budget, so many addresses cannot each use their full share
+1. **Rate limit** per IP, or per admin, through Upstash
 2. **Size**: caps on the request body and the decoded image, and the image must be a JPEG
 3. **Location**: coordinates must be inside the Halifax Regional Municipality. `/api/submit-sign` requires them. `/api/can-i-park` accepts a request without them, but refuses one from outside the area
-4. The AI call, then storage
+4. **Daily budget** shared by both public routes, after image and location checks
+5. The AI call, then storage
 
 The admin re-analysis route, `/api/admin/submissions/[id]/reanalyse`, uses the same limiter at the admin limits. The app uses the Vercel pair when both values are set. If either value is missing, it checks for the complete `UPSTASH_REDIS_REST_*` pair. Use a token with write access because rate limiting updates Redis counters. The app ignores `KV_REST_API_READ_ONLY_TOKEN`.
 
