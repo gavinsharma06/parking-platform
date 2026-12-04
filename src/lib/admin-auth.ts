@@ -3,6 +3,7 @@ import { isProductionDeployment } from "./deployment";
 export const ADMIN_AUTH_COOKIE = "admin_auth";
 export const ADMIN_USER_COOKIE = "admin_user";
 export const ADMIN_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
+const MIN_PRODUCTION_SESSION_SECRET_LENGTH = 32;
 
 type AdminSessionPayload = {
   u: string;
@@ -23,7 +24,8 @@ export function getAdminPassword(username: string): string | undefined {
     ishant: process.env.ADMIN_ISHANT_PASSWORD,
   };
 
-  return admins[normalizeAdminUsername(username)];
+  const key = normalizeAdminUsername(username);
+  return Object.hasOwn(admins, key) ? admins[key] : undefined;
 }
 
 // ─── Password check ───────────────────────────────────────────────────────────
@@ -104,12 +106,10 @@ export function isAdminSessionConfigured(): boolean {
 
 function getSessionSecret(): string | null {
   const explicitSecret = process.env.ADMIN_SESSION_SECRET?.trim();
+  if (isProductionDeployment()) {
+    return explicitSecret && explicitSecret.length >= MIN_PRODUCTION_SESSION_SECRET_LENGTH ? explicitSecret : null;
+  }
   if (explicitSecret) return explicitSecret;
-
-  // Production must sign with a dedicated secret. Deriving the key from the
-  // passwords would make sessions only as strong as the weakest password, and
-  // would let anyone who learns a password forge a session for any admin.
-  if (isProductionDeployment()) return null;
 
   const passwordBackedSecret = [
     process.env.ADMIN_GAVIN_PASSWORD,
