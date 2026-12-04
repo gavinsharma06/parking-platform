@@ -26,6 +26,9 @@ export async function POST(req: NextRequest) {
   // ── Location is optional, but if sent it must be inside the service area ───
   // Checked before the AI call so an out-of-area request costs nothing.
   const location = readCoordinates(payload.body);
+  if (!location && ("latitude" in payload.body || "longitude" in payload.body)) {
+    return NextResponse.json({ error: "Send both latitude and longitude as valid coordinates." }, { status: 400 });
+  }
   if (location && !isHalifaxLocation(location.latitude, location.longitude)) {
     return NextResponse.json({ error: OUTSIDE_SERVICE_AREA_MESSAGE }, { status: 422 });
   }

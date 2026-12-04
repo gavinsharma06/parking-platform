@@ -72,7 +72,7 @@ export async function PATCH(
     const extracted: unknown = submission?.extracted_data ?? null;
     if (extracted !== null && !parseExtractedParkingData(extracted)) {
       return NextResponse.json(
-        { error: "This submission's extracted rules are malformed and cannot be published. Reject it instead." },
+        { error: "The saved rules are invalid. Select Re-analyse photo with Gemini, review the new rules, then try approving again." },
         { status: 422 },
       );
     }
