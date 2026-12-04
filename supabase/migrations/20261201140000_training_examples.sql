@@ -3,7 +3,7 @@
 
 CREATE TABLE IF NOT EXISTS public.training_examples (
   id                      UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-  submission_id           UUID        REFERENCES public.sign_submissions (id),
+  submission_id           UUID        REFERENCES public.sign_submissions (id) ON DELETE SET NULL,
   image_path              TEXT        NOT NULL,
   raw_text                TEXT,
   approved_extracted_data JSONB,
