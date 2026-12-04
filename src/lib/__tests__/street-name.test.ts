@@ -60,10 +60,11 @@ const fetchMock = vi.fn();
 function mapboxAddress(overrides: Record<string, unknown> = {}) {
   return Response.json({
     features: [{
-      text: "Spring Garden Road",
-      address: "5670",
-      place_name: "5670 Spring Garden Road, Halifax, Nova Scotia B3J 1H6, Canada",
-      ...overrides,
+      properties: { context: {
+        street: { name: "Spring Garden Road" },
+        address: { name: "5670 Spring Garden Road", street_name: "Spring Garden Road" },
+        ...overrides,
+      } },
     }],
   });
 }
@@ -87,7 +88,7 @@ beforeEach(() => {
     saved[name] = process.env[name];
     delete process.env[name];
   }
-  process.env.NEXT_PUBLIC_MAPBOX_TOKEN = "pk.test-public-token";
+  process.env.MAPBOX_SERVER_TOKEN = "pk.test-server-token";
 
   db.spot = { latitude: 44.6427, longitude: -63.5782, street_name: null };
   db.spotError = null;
@@ -121,25 +122,21 @@ describe("reverseGeocodeStreet", () => {
     expect(await reverseGeocodeStreet(44.6427, -63.5782)).toBe("Spring Garden Road");
   });
 
-  it("asks Mapbox for one address at longitude,latitude", async () => {
+  it("requests a permanent result for one address at the spot", async () => {
     await reverseGeocodeStreet(44.6427, -63.5782);
 
     const url = new URL(fetchMock.mock.calls[0][0] as string);
-    expect(url.origin + url.pathname).toBe("https://api.mapbox.com/geocoding/v5/mapbox.places/-63.5782,44.6427.json");
+    expect(url.origin + url.pathname).toBe("https://api.mapbox.com/search/geocode/v6/reverse");
+    expect(url.searchParams.get("longitude")).toBe("-63.5782");
+    expect(url.searchParams.get("latitude")).toBe("44.6427");
     expect(url.searchParams.get("types")).toBe("address");
     expect(url.searchParams.get("limit")).toBe("1");
-    expect(url.searchParams.get("access_token")).toBe("pk.test-public-token");
+    expect(url.searchParams.get("permanent")).toBe("true");
+    expect(url.searchParams.get("access_token")).toBe("pk.test-server-token");
   });
 
-  it("prefers the server token when one is set", async () => {
-    process.env.MAPBOX_SERVER_TOKEN = "sk.test-server-token";
-    await reverseGeocodeStreet(44.6427, -63.5782);
-
-    expect(new URL(fetchMock.mock.calls[0][0] as string).searchParams.get("access_token")).toBe("sk.test-server-token");
-  });
-
-  it("falls back to the first part of the place name, minus the number", async () => {
-    fetchMock.mockImplementation(async () => mapboxAddress({ text: undefined }));
+  it("uses the address street name when the street context is absent", async () => {
+    fetchMock.mockImplementation(async () => mapboxAddress({ street: undefined }));
     expect(await reverseGeocodeStreet(44.6427, -63.5782)).toBe("Spring Garden Road");
   });
 
@@ -153,8 +150,9 @@ describe("reverseGeocodeStreet", () => {
     expect(await reverseGeocodeStreet(44.6427, -63.5782)).toBeNull();
   });
 
-  it("returns null without calling Mapbox when no token is configured", async () => {
-    delete process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
+  it("skips lookup when only the public map token is configured", async () => {
+    delete process.env.MAPBOX_SERVER_TOKEN;
+    process.env.NEXT_PUBLIC_MAPBOX_TOKEN = "pk.test-public-token";
 
     expect(await reverseGeocodeStreet(44.6427, -63.5782)).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -164,7 +162,7 @@ describe("reverseGeocodeStreet", () => {
     fetchMock.mockImplementation(async () => Response.json({}, { status: 401 }));
     await reverseGeocodeStreet(44.6427, -63.5782);
 
-    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("pk.test-public-token");
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("pk.test-server-token");
   });
 });
 
@@ -246,7 +244,7 @@ describe("approving a submission", () => {
   });
 
   it("still approves when no Mapbox token is configured", async () => {
-    delete process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
+    delete process.env.MAPBOX_SERVER_TOKEN;
 
     expect((await approve()).status).toBe(200);
     expect(fetchMock).not.toHaveBeenCalled();
