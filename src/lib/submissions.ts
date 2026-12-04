@@ -36,6 +36,11 @@ export async function uploadSignSubmission({
     latitude,
     longitude,
     device_metadata: deviceMetadata,
+    // Supplied by the browser, so it is untrusted. Decision for beta (#53):
+    // admin review stays the check, and the approve route validates the shape
+    // before any rules are published. Admins can also have the server re-read
+    // the photo (POST /api/admin/submissions/[id]/reanalyse). Long term the
+    // server should store the extraction itself, as /api/can-i-park does.
     extracted_data: extractedData ?? null,
   });
 

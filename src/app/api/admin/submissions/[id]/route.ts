@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireAdmin } from "@/lib/admin-route-guard";
 import { createServiceRoleClient } from "@/lib/supabase-server";
+import { parseExtractedParkingData } from "@/lib/parking-rules";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
 
 type Approval = {
@@ -51,6 +52,30 @@ export async function PATCH(
   const { id } = await params;
   const notes = typeof body.reviewer_notes === "string" ? body.reviewer_notes.trim() || null : null;
   const supabase = createServiceRoleClient();
+
+  // extracted_data is written by the submitter's browser, so check its shape
+  // before the rules can be published. A missing row falls through to the 409.
+  if (action === "approve") {
+    const { data: submission, error: lookupError } = await supabase
+      .from("sign_submissions")
+      .select("extracted_data")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (lookupError) {
+      console.error(`[admin/submissions] Could not load ${id}`, lookupError.code);
+      return NextResponse.json({ error: "Could not review this submission." }, { status: 500 });
+    }
+
+    const extracted: unknown = submission?.extracted_data ?? null;
+    if (extracted !== null && !parseExtractedParkingData(extracted)) {
+      return NextResponse.json(
+        { error: "The saved rules are invalid. Select Re-analyse photo with Gemini, review the new rules, then try approving again." },
+        { status: 422 },
+      );
+    }
+  }
+
   const { data, error } = await supabase.rpc("review_sign_submission", {
     p_submission_id: id,
     p_action: action,
