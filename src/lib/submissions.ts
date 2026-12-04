@@ -1,46 +1,53 @@
-import { supabase } from "./supabase";
-import { isHalifaxLocation } from "./validation";
+import { isHalifaxLocation, OUTSIDE_SERVICE_AREA_MESSAGE } from "./validation";
+import { parseExtractedParkingData } from "@/lib/parking-rules";
 import type { ExtractedParkingData } from "@/lib/parking-rules";
 
-export async function uploadSignSubmission({
-  imageBlob,
+// ─── Browser side of the manual submit flow ───────────────────────────────────
+// The browser sends the photo and coordinates only. `/api/submit-sign` reads
+// the sign, stores the photo and creates the pending submission.
+
+/** A failure with a message that can be shown to the person submitting. */
+export class SubmissionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SubmissionError";
+  }
+}
+
+/**
+ * Submits a captured sign photo. Returns the rules the server read from it and
+ * stored, or null when the photo was saved but the sign could not be read.
+ *
+ * Throws SubmissionError when the server refuses the submission. A network
+ * failure surfaces as the error `fetch` throws.
+ */
+export async function submitSign({
+  imageBase64,
   latitude,
   longitude,
-  deviceMetadata,
-  extractedData,
 }: {
-  imageBlob: Blob;
+  imageBase64: string;
   latitude: number;
   longitude: number;
-  deviceMetadata: Record<string, string>;
-  extractedData?: ExtractedParkingData;
-}): Promise<void> {
-  // Reject submissions outside Halifax/HRM bounds immediately
+}): Promise<ExtractedParkingData | null> {
+  // The server checks this too; checking here saves the upload.
   if (!isHalifaxLocation(latitude, longitude)) {
-    throw new Error("Location is outside the Halifax Regional Municipality area.");
+    throw new SubmissionError(OUTSIDE_SERVICE_AREA_MESSAGE);
   }
 
-  const storagePath = `submissions/${Date.now()}-${crypto.randomUUID()}.jpg`;
-
-  const { error: storageError } = await supabase.storage
-    .from("parking-signs")
-    .upload(storagePath, imageBlob, {
-      contentType: "image/jpeg",
-      upsert: false,
-    });
-
-  if (storageError) throw storageError;
-
-  const { error: dbError } = await supabase.from("sign_submissions").insert({
-    image_path: storagePath,
-    latitude,
-    longitude,
-    device_metadata: deviceMetadata,
-    extracted_data: extractedData ?? null,
+  const res = await fetch("/api/submit-sign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ image: imageBase64, latitude, longitude }),
   });
 
-  if (dbError) {
-    await supabase.storage.from("parking-signs").remove([storagePath]).catch(() => {});
-    throw dbError;
+  const data: { error?: unknown; extracted_data?: unknown } | null = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    throw new SubmissionError(
+      typeof data?.error === "string" ? data.error : "Upload failed. Please try again.",
+    );
   }
+
+  return parseExtractedParkingData(data?.extracted_data);
 }

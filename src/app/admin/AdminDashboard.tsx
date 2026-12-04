@@ -65,6 +65,9 @@ function SubmissionsTab() {
   const [notes,    setNotes]    = useState<Record<string, string>>({});
   const [acting,   setActing]   = useState<string | null>(null);
   const [error,    setError]    = useState<string | null>(null);
+  const [reanalysing, setReanalysing] = useState<string | null>(null);
+  const [bulk,     setBulk]     = useState<{ current: number; total: number } | null>(null);
+  const [notice,   setNotice]   = useState<string | null>(null);
 
   const load = useCallback((signal?: AbortSignal) => {
     return fetch("/api/admin/submissions", { signal })
@@ -118,6 +121,65 @@ function SubmissionsTab() {
     }
   }
 
+  // Has the server re-read one stored photo with Gemini and save the result.
+  // `stop` marks failures that would repeat for every other submission.
+  async function reanalyseOne(id: string): Promise<{ ok: true } | { ok: false; error: string; stop: boolean }> {
+    setReanalysing(id);
+    try {
+      const res = await fetch(`/api/admin/submissions/${id}/reanalyse`, { method: "POST" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: body.error ?? `Request failed (HTTP ${res.status})`,
+          stop: res.status === 401 || res.status === 429 || res.status === 503,
+        };
+      }
+      setSubmissions((prev) => prev.map((s) => (s.id === id ? { ...s, extracted_data: body.extracted_data } : s)));
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Request failed", stop: false };
+    } finally {
+      setReanalysing(null);
+    }
+  }
+
+  async function reanalyse(id: string) {
+    setNotice(null);
+    const result = await reanalyseOne(id);
+    if (!result.ok) alert(result.error);
+  }
+
+  async function reanalyseAllPending() {
+    const pending = submissions.filter((s) => s.status === "pending_review");
+    if (pending.length === 0) return;
+    if (!confirm(`Re-read ${pending.length} pending photo${pending.length === 1 ? "" : "s"} with Gemini? This replaces the rules stored with each one.`)) return;
+
+    setNotice(null);
+    let updated = 0;
+    const failures: string[] = [];
+
+    // One at a time, so a long list stays inside the per-minute AI limit.
+    for (const [index, sub] of pending.entries()) {
+      setBulk({ current: index + 1, total: pending.length });
+      const result = await reanalyseOne(sub.id);
+      if (result.ok) {
+        updated += 1;
+      } else {
+        failures.push(result.error);
+        if (result.stop) break;
+      }
+    }
+
+    setBulk(null);
+    const skipped = pending.length - updated - failures.length;
+    setNotice(
+      `Re-analysed ${updated} of ${pending.length} pending submissions.` +
+        (failures.length > 0 ? ` ${failures.length} failed. Last error: ${failures[failures.length - 1]}` : "") +
+        (skipped > 0 ? ` ${skipped} not attempted.` : ""),
+    );
+  }
+
   const visible = filter === "all"
     ? submissions
     : submissions.filter((s) => s.status === filter);
@@ -144,12 +206,21 @@ function SubmissionsTab() {
             <span className="ml-1.5 rounded-full bg-white/20 px-1.5 py-0.5 text-xs">{counts[f]}</span>
           </button>
         ))}
-        <button onClick={reload} className="ml-auto rounded-full border border-gray-200 px-4 py-1.5 text-sm text-gray-500 hover:bg-gray-50">
+        <button
+          onClick={reanalyseAllPending}
+          disabled={bulk !== null || reanalysing !== null || acting !== null || counts.pending_review === 0}
+          title="Have the server re-read every pending photo with Gemini and replace its stored rules"
+          className="ml-auto rounded-full border border-indigo-200 px-4 py-1.5 text-sm text-indigo-600 hover:bg-indigo-50 disabled:opacity-50"
+        >
+          {bulk ? `Re-analysing ${bulk.current} of ${bulk.total}…` : "Re-analyse pending"}
+        </button>
+        <button onClick={reload} disabled={bulk !== null} className="rounded-full border border-gray-200 px-4 py-1.5 text-sm text-gray-500 hover:bg-gray-50 disabled:opacity-50">
           Refresh
         </button>
       </div>
 
       {error && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+      {notice && <div className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-700">{notice}</div>}
 
       {loading ? (
         <div className="py-20 text-center text-gray-400">Loading submissions…</div>
@@ -304,13 +375,20 @@ function SubmissionsTab() {
                           />
                         </div>
                         <div className="flex gap-3">
-                          <button disabled={acting === sub.id} onClick={() => act(sub.id, "approve")} className="flex-1 rounded-xl bg-green-600 py-2.5 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50 transition-colors">
+                          <button disabled={acting === sub.id || reanalysing === sub.id || bulk !== null} onClick={() => act(sub.id, "approve")} className="flex-1 rounded-xl bg-green-600 py-2.5 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50 transition-colors">
                             {acting === sub.id ? "Saving…" : "Approve & Add to Map"}
                           </button>
-                          <button disabled={acting === sub.id} onClick={() => act(sub.id, "reject")} className="flex-1 rounded-xl border border-red-200 bg-red-50 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 transition-colors">
+                          <button disabled={acting === sub.id || reanalysing === sub.id || bulk !== null} onClick={() => act(sub.id, "reject")} className="flex-1 rounded-xl border border-red-200 bg-red-50 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 transition-colors">
                             {acting === sub.id ? "Saving…" : "Reject"}
                           </button>
                         </div>
+                        <button
+                          disabled={acting === sub.id || reanalysing !== null || bulk !== null}
+                          onClick={() => reanalyse(sub.id)}
+                          className="w-full rounded-xl border border-indigo-200 py-2 text-sm font-medium text-indigo-600 hover:bg-indigo-50 disabled:opacity-50 transition-colors"
+                        >
+                          {reanalysing === sub.id ? "Re-reading photo…" : "Re-analyse photo with Gemini"}
+                        </button>
                       </div>
                     )}
 
