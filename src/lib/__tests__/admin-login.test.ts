@@ -26,6 +26,7 @@ vi.mock("@/lib/ratelimit", () => ({
 import { POST } from "@/app/api/admin/auth/route";
 import {
   ADMIN_AUTH_COOKIE,
+  getAdminPassword,
   getAdminLoginLimit,
   isAdminSessionConfigured,
   verifyAdminPassword,
@@ -80,6 +81,10 @@ const GOOD = { username: "gavin", password: "correct horse battery staple" };
 // ─── verifyAdminPassword ──────────────────────────────────────────────────────
 
 describe("verifyAdminPassword", () => {
+  it("looks up only configured admin usernames", () => {
+    expect(getAdminPassword("constructor")).toBeUndefined();
+  });
+
   it("accepts the right password", async () => {
     expect(await verifyAdminPassword("gavin", GOOD.password)).toBe(true);
   });
@@ -183,6 +188,7 @@ describe("POST /api/admin/auth", () => {
   it("fails closed in production when the rate limiter is not configured", async () => {
     fake.configured = false;
     process.env.VERCEL_ENV = "production";
+    process.env.ADMIN_SESSION_SECRET = "x".repeat(32);
 
     expect((await login(GOOD)).status).toBe(503);
   });
@@ -197,6 +203,22 @@ describe("POST /api/admin/auth", () => {
 // ─── Session secret and limits config ─────────────────────────────────────────
 
 describe("session secret", () => {
+  it("refuses to issue or verify a production session with a short secret", async () => {
+    process.env.ADMIN_SESSION_SECRET = "x".repeat(31);
+    const local = await login(GOOD);
+    const cookie = local.headers.getSetCookie().find((value) => value.startsWith(`${ADMIN_AUTH_COOKIE}=`))!;
+    const token = decodeURIComponent(cookie.split(";")[0].split("=")[1]);
+
+    process.env.VERCEL_ENV = "production";
+    const result = await login(GOOD);
+    expect(result.status).toBe(503);
+    expect(result.headers.getSetCookie()).toHaveLength(0);
+    expect(await verifyAdminSessionToken(token)).toBeNull();
+
+    process.env.ADMIN_SESSION_SECRET = "x".repeat(32);
+    expect((await login(GOOD)).status).toBe(200);
+  });
+
   it("falls back to the passwords outside production", () => {
     delete process.env.ADMIN_SESSION_SECRET;
     expect(isAdminSessionConfigured()).toBe(true);
