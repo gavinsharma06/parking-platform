@@ -277,6 +277,16 @@ describe("submitSign (browser helper)", () => {
     expect(JSON.parse(init.body)).toEqual({ image, ...halifax });
   });
 
+  it("sends the captured GPS accuracy to the server submission route", async () => {
+    const fetchMock = stubFetch(200, { ok: true, extracted_data: serverExtraction });
+
+    await submitSign({ imageBase64: image, ...halifax, accuracy: 60.4 });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/submit-sign");
+    expect(JSON.parse(init.body)).toEqual({ image, ...halifax, accuracy: 60.4 });
+  });
+
   it("returns null when the server saved the photo but could not read the sign", async () => {
     stubFetch(200, { ok: true, extracted_data: null });
     expect(await submitSign({ imageBase64: image, ...halifax })).toBeNull();
