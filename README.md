@@ -45,7 +45,7 @@ flowchart TD
     map --> status
 ```
 
-A photo goes from the phone to a Next.js route, which checks the rate limit and the image size before Gemini is called. The photo and the extracted rules wait in Supabase until an admin approves them. The map reads approved spots straight from Supabase and works out each spot's status in the browser.
+A photo goes from the phone to a Next.js route, which checks the rate limit and the image size before Gemini is called. Submissions wait in Supabase for admin review. A quick check only saves the photo and rules if it includes a location. The map reads approved spots straight from Supabase and works out each spot's status in the browser.
 
 ## Engineering notes
 
