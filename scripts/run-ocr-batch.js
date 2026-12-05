@@ -1,4 +1,12 @@
 /**
+ * LEGACY. The app no longer uses Google Vision or the text parser below.
+ * Signs are read by Gemini (src/lib/gemini.ts and src/lib/training-examples.ts).
+ * To check sign reading today, run the live test instead:
+ *
+ *   GEMINI_LIVE_TEST=1 GEMINI_API_KEY=your_key npm test -- gemini.live
+ *
+ * This file is kept for reference only and may be deleted.
+ *
  * Batch OCR test script - runs Google Vision on every image in a folder
  * and prints what the parser would extract from each sign.
  *
@@ -22,6 +30,8 @@ if (fs.existsSync(envPath)) {
     if (m) process.env[m[1]] = m[2].trim();
   }
 }
+
+console.warn("Legacy script: this tests the old Google Vision parser, not the Gemini reader the app uses.\n");
 
 const API_KEY = process.env.GOOGLE_VISION_API_KEY;
 if (!API_KEY) {

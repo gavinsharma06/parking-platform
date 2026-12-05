@@ -20,6 +20,8 @@ Find free parking, paid parking, street parking, and community verified spots on
 - Node.js 20.9 or higher ([download](https://nodejs.org/))
 - npm (comes with Node.js)
 - A free Mapbox account for the map token ([sign up](https://account.mapbox.com/auth/signup/))
+- A Supabase project for live data ([sign up](https://supabase.com/)). Optional if you only want to see the map with demo spots
+- A Gemini API key for reading sign photos ([Google AI Studio](https://aistudio.google.com/)). Optional if you do not need Submit or Can I Park Here
 
 ## Getting started
 
@@ -44,15 +46,33 @@ This installs everything from `package.json`. The `node_modules` folder is gitig
 cp .env.example .env
 ```
 
-Open `.env` and replace the placeholder with your real Mapbox token:
+Open `.env` and fill in the values. Three are needed for the map page to load:
 
 ```
 NEXT_PUBLIC_MAPBOX_TOKEN=pk.your_actual_token_here
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your_publishable_key
 ```
 
-Get a token from [account.mapbox.com/access-tokens](https://account.mapbox.com/access-tokens/). Public tokens start with `pk.`. The `.env` file is gitignored so you will never accidentally commit a real token.
+Get a Mapbox token from [account.mapbox.com/access-tokens](https://account.mapbox.com/access-tokens/). Public tokens start with `pk.`. The Supabase URL and publishable key are under Project Settings, API in the Supabase dashboard.
 
-### 4. Start the dev server
+No Supabase project yet? Use `http://127.0.0.1:54321` as the URL and any text as the key. The map then shows clearly labelled demo spots.
+
+The other values turn on the rest of the app. The table under [Environment variables](#environment-variables) lists all of them:
+
+| To use | You also need |
+|---|---|
+| Submit a sign, Can I Park Here | `GEMINI_API_KEY`, `SUPABASE_SECRET_KEY` |
+| Admin dashboard at `/admin` | `SUPABASE_SECRET_KEY`, `ADMIN_GAVIN_PASSWORD` or `ADMIN_ISHANT_PASSWORD`, `ADMIN_SESSION_SECRET` |
+| Rate limiting, as in production | One Upstash pair. Without it, local requests are not limited |
+
+The `.env` file is gitignored so you will never accidentally commit a real key.
+
+### 4. Set up the database
+
+Skip this if you are using the demo spots. Otherwise apply the SQL files in `supabase/migrations/` to your Supabase project in filename order, either with `supabase db push` from the [Supabase CLI](https://supabase.com/docs/guides/cli) or by pasting each file into the SQL editor. See [Database](#database).
+
+### 5. Start the dev server
 
 ```bash
 npm run dev
@@ -73,6 +93,11 @@ Open [http://localhost:3000](http://localhost:3000).
 | `GEMINI_TIMEOUT_MS` | No | Timeout per Gemini request, in milliseconds. Defaults to `30000` |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | One pair in production | Preferred Upstash REST credentials provisioned by the Vercel integration |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | One pair in production | Alternative Upstash REST credentials for local development or other hosts |
+| `NEXT_PUBLIC_SUPABASE_URL` | Yes | Supabase project URL. Used in the browser and on the server |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase publishable key. The browser uses it to read active parking spots |
+| `SUPABASE_SECRET_KEY` | For submissions and admin | Supabase secret key. Server only: it bypasses row level security, so never give it a `NEXT_PUBLIC_` name |
+| `ADMIN_GAVIN_PASSWORD`, `ADMIN_ISHANT_PASSWORD` | For admin | Password for each admin account. An account with no password set cannot sign in |
+| `ADMIN_SESSION_SECRET` | Production | Random string of 32+ characters used to sign admin sessions |
 
 Parking rules are evaluated in `NEXT_PUBLIC_PARKING_TIME_ZONE` on the server and in the browser.
 
@@ -134,23 +159,63 @@ Supabase pauses free projects after about a week with no activity. A Vercel Cron
 
 The endpoint only answers requests that send `Authorization: Bearer <CRON_SECRET>`. Vercel sends this header automatically on cron calls, but only if `CRON_SECRET` is set in the Vercel project's environment variables. Without it, every call returns `401` and the database will still pause.
 
+## Database
+
+The schema lives in `supabase/migrations/` and is applied in filename order.
+
+| Table | Holds |
+|---|---|
+| `parking_spots` | Spots shown on the map, with their rules in `schedule`. Public read |
+| `parking_spot_history` | Audit trail of changes to spots, written by a trigger |
+| `sign_submissions` | Sign photos waiting for, or finished with, admin review |
+| `training_examples` | The approved extraction for each approved submission. The newest few are sent to Gemini as worked examples |
+| `reports` | Problem reports about a spot. The table exists but the app does not write to it yet |
+
+Sign photos are stored in the private `parking-signs` storage bucket. Approving a submission runs the `review_sign_submission` database function, which creates the spot or merges the rules into a spot within 15 m, in one transaction.
+
+## How a sign gets onto the map
+
+1. **Capture.** On `/submit`, a visitor photographs a sign. The app records the location and checks it is inside the Halifax Regional Municipality.
+2. **Read.** Gemini reads the photo into structured rules: type, days, hours, time limit, cost and arrow direction.
+3. **Review.** The photo and rules wait as a pending submission. An admin opens `/admin`, compares the rules with the photo, and approves or rejects.
+4. **Publish.** An approved submission becomes a spot on the map, or its rules are merged into a spot within 15 m. Its extraction is saved as a training example for later readings.
+5. **Show.** The map loads active spots and works out the current status of each from its rules, in Halifax time, every five minutes.
+
+Can I Park Here on `/can-i-park` runs the same reading and answers yes or no for the current time. When the phone shares a Halifax location, the photo is also queued for review.
+
+Spots can also be imported from Halifax open data, and admins can add or edit spots by hand in the Spots tab.
+
 ## Project structure
 
 ```
 src/
   app/
-    layout.tsx          Root HTML shell and metadata
-    page.tsx            Homepage
-    globals.css         Global styles and Tailwind entry point
+    page.tsx                  Map homepage
+    submit/                   Sign photo submission
+    can-i-park/               Photograph a sign, get a yes or no for right now
+    admin/                    Review dashboard and sign-in page
+    api/
+      analyse-sign/           Reads a sign photo with Gemini
+      can-i-park/             Reads a sign photo and answers for the current time
+      admin/                  Sign-in, submissions review, spot editing
+      health/                 Daily keep alive check, called by Vercel Cron
   components/
-    layout/
-      Navbar.tsx        Top navigation bar
-    map/
-      ParkingMap.tsx    Mapbox GL JS map (client component)
-    capture/            Future: camera and sign photo submission
-    parking/            Future: parking spot cards and details
-  lib/                  Future: API helpers and utilities
-  types/                Future: shared TypeScript types
+    map/ParkingMap.tsx        Mapbox GL JS map and spot details
+    capture/SignCapture.tsx   Camera, location and submit flow
+    parking-check/            Can I Park Here screen
+    layout/Navbar.tsx         Top navigation bar
+  lib/
+    parking-rules.ts          Rule types and the time-aware status engine
+    parking-answer.ts         Plain language answer for Can I Park Here
+    gemini.ts                 Gemini client, model settings and response parsing
+    training-examples.ts      Prompt and worked examples from approved submissions
+    ai-guard.ts, ai-limits.ts Rate limit and image size checks for the AI routes
+    admin-auth.ts             Signed admin sessions
+    __tests__/                Vitest tests
+  proxy.ts                    Blocks signed-out access to /admin and /api/admin
+supabase/migrations/          Database schema
+scripts/                      One-off scripts, see below
+docs/                         Launch smoke test and planning notes
 ```
 
 ## Available scripts
@@ -161,12 +226,27 @@ src/
 | `npm run build` | Build for production |
 | `npm start` | Run the production build |
 | `npm run lint` | Run ESLint |
+| `npm test` | Run the Vitest tests once |
+| `npm run test:watch` | Run the tests in watch mode |
+
+Two standalone scripts live in `scripts/`:
+
+| Script | What it does |
+|---|---|
+| `node --env-file=.env scripts/importParkingData.js` | Imports accessible parking spots and pay stations from Halifax open data into `parking_spots`. Needs `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY` |
+| `scripts/run-ocr-batch.js` | Legacy. It tests the Google Vision text parser the app used before Gemini, and needs a `GOOGLE_VISION_API_KEY` the app no longer uses. To check sign reading today, run the live test described under [Environment variables](#environment-variables) |
 
 ## Current status
 
-Park Off shows parking spots and current restrictions on a live Halifax map. Visitors can submit sign photos or use Can I Park Here to check a sign. Admins review community submissions before they appear on the map.
+Live today:
 
-Community verification and user accounts are planned.
+- A Halifax map of parking spots with the current status of each, worked out from its rules in Halifax time
+- Sign photo submission with Gemini reading the rules, including poles with several panels and arrow directions
+- Can I Park Here, a yes or no answer for a photographed sign at the current time
+- An admin dashboard for reviewing submissions and editing spots, behind signed sessions
+- Rate limits and image size caps on the routes that call Gemini
+
+Not built yet: user accounts, community verification of spots, and problem reports from the map.
 
 ## Contributors
 
