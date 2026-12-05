@@ -82,6 +82,17 @@ Set `GEMINI_MODEL` to try a different model. The live test checks sample signs i
 GEMINI_LIVE_TEST=1 GEMINI_API_KEY=your_key GEMINI_MODEL=new-model npm test -- gemini.live
 ```
 
+### Admin sign-in
+
+| Variable | Required | Description |
+|---|---|---|
+| `ADMIN_GAVIN_PASSWORD`, `ADMIN_ISHANT_PASSWORD` | Yes | Password for each admin account |
+| `ADMIN_SESSION_SECRET` | Production | Random string of 32+ characters used to sign admin sessions. Without it, sign-in returns `503` in production |
+| `ADMIN_LOGIN_MAX_ATTEMPTS` | No | Sign-in attempts allowed per IP in the window. Defaults to `5` |
+| `ADMIN_LOGIN_WINDOW_MINUTES` | No | Length of that window in minutes. Defaults to `10` |
+
+Sign-in attempts are rate limited through Upstash, so the Upstash credentials described under AI endpoint limits are also required for admin sign-in in production. Changing `ADMIN_SESSION_SECRET` signs every admin out.
+
 ### AI endpoint limits
 
 `/api/submit-sign` and `/api/can-i-park` are the only public routes that call the AI model or store photos. Each request passes these gates in order and stops at the first one it fails:

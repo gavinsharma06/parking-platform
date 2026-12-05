@@ -8,27 +8,12 @@ import {
   selectRateTier,
   stripDataUriPrefix,
 } from "@/lib/ai-limits";
-import { getLimiter, isRateLimitConfigured } from "@/lib/ratelimit";
+import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit-guard";
 import { getClientIp, PayloadTooLargeError, readJsonBody } from "@/lib/request";
 
 // ─── Guards shared by every route that calls the AI model ─────────────────────
 // Apply the per-client rate limit before reading the request. The public
 // budget counts requests only after validation, before Gemini reads the photo.
-
-function isProductionDeployment(): boolean {
-  // VERCEL_ENV separates production from preview; NODE_ENV covers other hosts.
-  const vercelEnv = process.env.VERCEL_ENV;
-  return vercelEnv ? vercelEnv === "production" : process.env.NODE_ENV === "production";
-}
-
-function rateLimitUnavailable(): NextResponse {
-  return NextResponse.json(
-    { error: "This feature is temporarily unavailable. Please try again later." },
-    { status: 503 },
-  );
-}
-
-let warnedMissingConfig = false;
 
 /**
  * Applies the per-minute and per-day limits for `route`.
@@ -38,58 +23,25 @@ export async function enforceAiRateLimit(
   req: NextRequest,
   route: string,
 ): Promise<NextResponse | null> {
-  if (!isRateLimitConfigured()) {
-    // Never serve unlimited AI calls in production because of a missing env var.
-    if (isProductionDeployment()) {
-      console.error("[rate-limit] Upstash REST credentials are missing or incomplete.");
-      return rateLimitUnavailable();
-    }
-    if (!warnedMissingConfig) {
-      warnedMissingConfig = true;
-      console.warn("[rate-limit] Upstash REST credentials are missing or incomplete. AI routes are not rate limited.");
-    }
-    return null;
-  }
-
   const session = await verifyAdminSessionToken(req.cookies.get(ADMIN_AUTH_COOKIE)?.value);
   const tier = selectRateTier(session?.username ?? null, getClientIp(req.headers));
 
-  try {
-    // Checked in order (minute, then day) so a request blocked by the short
-    // window does not also use up the daily allowance.
-    for (const window of tier.windows) {
-      const limiter = getLimiter(`${route}:${tier.tier}:${window.name}`, window.max, window.window);
-      const result = await limiter.limit(tier.identifier);
+  const outcome = await checkRateLimit(`${route}:${tier.tier}`, tier.identifier, tier.windows);
 
-      if (result.reason === "timeout") {
-        console.error("[rate-limit] Upstash timed out:", route, window.name);
-        if (isProductionDeployment()) return rateLimitUnavailable();
-        continue;
-      }
+  if (outcome.status === "unavailable") {
+    return NextResponse.json(
+      { error: "This feature is temporarily unavailable. Please try again later." },
+      { status: 503 },
+    );
+  }
 
-      if (!result.success) {
-        const retryAfterSeconds = Math.max(1, Math.ceil((result.reset - Date.now()) / 1000));
-        const error =
-          window.name === "minute"
-            ? "Too many requests. Please wait a moment before trying again."
-            : `Daily limit reached. You can check up to ${window.max} signs per day.`;
+  if (outcome.status === "limited") {
+    const error =
+      outcome.window.name === "minute"
+        ? "Too many requests. Please wait a moment before trying again."
+        : `Daily limit reached. You can check up to ${outcome.window.max} signs per day.`;
 
-        return NextResponse.json(
-          { error },
-          {
-            status: 429,
-            headers: {
-              "Retry-After":           String(retryAfterSeconds),
-              "X-RateLimit-Limit":     String(result.limit),
-              "X-RateLimit-Remaining": String(Math.max(0, result.remaining)),
-            },
-          },
-        );
-      }
-    }
-  } catch {
-    console.error("[rate-limit] Upstash check failed:", route);
-    if (isProductionDeployment()) return rateLimitUnavailable();
+    return NextResponse.json({ error }, { status: 429, headers: rateLimitHeaders(outcome) });
   }
 
   return null;
