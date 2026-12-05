@@ -53,7 +53,7 @@ A photo goes from the phone to a Next.js route, which checks the rate limit and 
 - **Merging on approve.** Two photos of the same pole should not make two spots. Approval runs in one Postgres function, `review_sign_submission`, which finds a spot within 15 m with PostGIS, merges the rules without duplicating ones that differ only in wording, and takes a lock so two reviewers cannot approve the same submission twice.
 - **Example-based prompting.** Approvals with extracted rules and sign text can become examples. The Gemini prompt uses up to five recent examples.
 - **Signed admin sessions.** Admin sessions are HMAC-SHA256 signed tokens made with the Web Crypto API, with no session store. They are verified in the proxy and again in every admin route.
-- **Cost controls.** The routes that call Gemini are rate limited per IP with a separate allowance for admins, cap the request and image size before any AI call, and fail closed in production when the limiter is unreachable.
+- **Cost controls.** The public photo routes share a daily Gemini budget and enforce per-IP rate limits. Admins have a separate allowance. The routes cap request and image size before Gemini and fail closed in production when the limiter is unreachable.
 - **Tests.** Vitest covers the rule engine, timezone handling, the review route, rate limits and the Gemini response parser. GitHub Actions runs lint, tests, TypeScript and a production build for pull requests targeting `main`.
 
 ## Tech stack
@@ -168,7 +168,8 @@ GEMINI_LIVE_TEST=1 GEMINI_API_KEY=your_key GEMINI_MODEL=new-model npm test -- ge
 1. **Rate limit** per IP, or per admin, through Upstash
 2. **Size**: caps on the request body and the decoded image, and the image must be a JPEG
 3. **Location**: coordinates must be inside the Halifax Regional Municipality. `/api/submit-sign` requires them. `/api/can-i-park` accepts a request without them, but refuses one from outside the area
-4. The AI call, then storage
+4. **Shared budget**: valid public requests count against the same daily Gemini limit across both routes
+5. The AI call, then storage
 
 The admin re-analysis route, `/api/admin/submissions/[id]/reanalyse`, uses the same limiter at the admin limits. The app uses the Vercel pair when both values are set. If either value is missing, it checks for the complete `UPSTASH_REDIS_REST_*` pair. Use a token with write access because rate limiting updates Redis counters. The app ignores `KV_REST_API_READ_ONLY_TOKEN`.
 
@@ -180,6 +181,7 @@ Every limit has a default and can be overridden per environment:
 |---|---|---|
 | `AI_RATE_LIMIT_PER_MINUTE` | `10` | Requests per minute per IP, per route |
 | `AI_RATE_LIMIT_PER_DAY` | `50` | Requests per day per IP, per route |
+| `AI_GLOBAL_RATE_LIMIT_PER_DAY` | `1000` | Public sign reads shared by both photo routes in a sliding one-day window, counted after request validation |
 | `AI_ADMIN_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute for a logged-in admin |
 | `AI_ADMIN_RATE_LIMIT_PER_DAY` | `500` | Requests per day for a logged-in admin |
 | `AI_MAX_BODY_BYTES` | `4194304` | Largest request body accepted (4 MB) |

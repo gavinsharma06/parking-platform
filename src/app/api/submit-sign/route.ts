@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { enforceAiRateLimit, readImageRequest } from "@/lib/ai-guard";
+import { enforceAiRateLimit, enforcePublicAiBudget, readImageRequest } from "@/lib/ai-guard";
 import { extractParkingData, isGeminiConfigured } from "@/lib/gemini";
 import { readCoordinates, readGpsAccuracy, saveSignSubmission } from "@/lib/sign-submissions";
 import { buildPrompt, fetchFewShotExamples } from "@/lib/training-examples";
@@ -41,6 +41,9 @@ export async function POST(req: NextRequest) {
   // review without rules, as it did when the browser ran this step.
   let extracted: ExtractedParkingData | null = null;
   if (isGeminiConfigured()) {
+    const overBudget = await enforcePublicAiBudget(req);
+    if (overBudget) return overBudget;
+
     try {
       const examples = await fetchFewShotExamples(5);
       extracted = await extractParkingData(payload.imageBase64, buildPrompt(examples));
