@@ -12,8 +12,8 @@ import { getLimiter, isRateLimitConfigured } from "@/lib/ratelimit";
 import { getClientIp, PayloadTooLargeError, readJsonBody } from "@/lib/request";
 
 // ─── Guards shared by every route that calls the AI model ─────────────────────
-// Order in a route must be: enforceAiRateLimit → readImageRequest → model call,
-// so a blocked or invalid request never costs an AI call.
+// Apply the per-client rate limit before reading the request. The public
+// budget counts requests only after validation, before Gemini reads the photo.
 
 function isProductionDeployment(): boolean {
   // VERCEL_ENV separates production from preview; NODE_ENV covers other hosts.
@@ -93,6 +93,32 @@ export async function enforceAiRateLimit(
   }
 
   return null;
+}
+
+/** Checks the shared budget after validation and before reading a public photo. */
+export async function enforcePublicAiBudget(req: NextRequest): Promise<NextResponse | null> {
+  const session = await verifyAdminSessionToken(req.cookies.get(ADMIN_AUTH_COOKIE)?.value);
+  if (session) return null;
+  if (!isRateLimitConfigured()) return isProductionDeployment() ? rateLimitUnavailable() : null;
+
+  try {
+    const { publicDailyBudget } = getAiLimits();
+    const result = await getLimiter("ai:global:day", publicDailyBudget, "1 d").limit("all");
+    if (result.reason === "timeout") {
+      console.error("[rate-limit] Upstash timed out checking the public AI budget.");
+      return isProductionDeployment() ? rateLimitUnavailable() : null;
+    }
+    if (result.success) return null;
+
+    const retryAfterSeconds = Math.max(1, Math.ceil((result.reset - Date.now()) / 1000));
+    return NextResponse.json(
+      { error: "The daily sign reading limit has been reached. Please try again later." },
+      { status: 429, headers: { "Retry-After": String(retryAfterSeconds) } },
+    );
+  } catch {
+    console.error("[rate-limit] Failed to check the public AI budget.");
+    return isProductionDeployment() ? rateLimitUnavailable() : null;
+  }
 }
 
 // ─── Image payload ────────────────────────────────────────────────────────────

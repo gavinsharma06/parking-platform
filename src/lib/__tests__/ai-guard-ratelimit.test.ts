@@ -35,9 +35,9 @@ vi.mock("../ratelimit", () => ({
 }));
 
 import { ADMIN_AUTH_COOKIE, createAdminSessionToken } from "../admin-auth";
-import { enforceAiRateLimit } from "../ai-guard";
+import { enforceAiRateLimit, enforcePublicAiBudget } from "../ai-guard";
 
-const ENV_VARS = ["VERCEL_ENV", "ADMIN_SESSION_SECRET", "ADMIN_GAVIN_PASSWORD"];
+const ENV_VARS = ["VERCEL_ENV", "ADMIN_SESSION_SECRET", "ADMIN_GAVIN_PASSWORD", "AI_GLOBAL_RATE_LIMIT_PER_DAY"];
 const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -64,6 +64,31 @@ function request(ip: string, cookie?: string): NextRequest {
   if (cookie) headers.cookie = cookie;
   return new NextRequest("http://localhost/api/can-i-park", { method: "POST", headers });
 }
+
+describe("enforcePublicAiBudget", () => {
+  it("shares one budget across public callers and exempts a signed-in admin", async () => {
+    process.env.AI_GLOBAL_RATE_LIMIT_PER_DAY = "1";
+
+    expect(await enforcePublicAiBudget(request("203.0.113.7"))).toBeNull();
+    const blocked = await enforcePublicAiBudget(request("198.51.100.9"));
+
+    expect(blocked?.status).toBe(429);
+    expect(Number(blocked?.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(await enforcePublicAiBudget(request("203.0.113.8", await adminCookie()))).toBeNull();
+    expect(fake.calls.map(({ name, identifier }) => ({ name, identifier }))).toEqual([
+      { name: "ai:global:day", identifier: "all" },
+      { name: "ai:global:day", identifier: "all" },
+    ]);
+  });
+
+  it.each(["throwOnLimit", "timeOut"] as const)("fails closed in production on %s", async (failure) => {
+    process.env.VERCEL_ENV = "production";
+    fake[failure] = true;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect((await enforcePublicAiBudget(request("203.0.113.7")))?.status).toBe(503);
+  });
+});
 
 async function adminCookie(): Promise<string> {
   process.env.ADMIN_SESSION_SECRET = "test-secret";
