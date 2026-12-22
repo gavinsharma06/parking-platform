@@ -210,7 +210,9 @@ describe("quick check submission", () => {
   }
 
   it("saves the checked photo through the same writer, with the server's extraction", async () => {
-    expect((await check({ image, ...halifax, extracted_data: forgedExtraction })).status).toBe(200);
+    const result = await check({ image, ...halifax, extracted_data: forgedExtraction });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ saved: true, rules: serverExtraction.rules });
 
     expect(mocks.insert).toHaveBeenCalledWith({
       image_path: mocks.upload.mock.calls[0][0],
@@ -221,7 +223,9 @@ describe("quick check submission", () => {
   });
 
   it("answers without a location and stores nothing", async () => {
-    expect((await check({ image })).status).toBe(200);
+    const result = await check({ image });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ saved: false, rules: serverExtraction.rules });
     expectNothingStored();
   });
 
@@ -254,9 +258,22 @@ describe("quick check submission", () => {
     expectNothingStored();
   });
 
-  it("still answers when the submission cannot be saved", async () => {
+  it("returns the answer and reports that no photo was saved when storage fails", async () => {
     mocks.upload.mockResolvedValue({ data: null, error: { message: "bucket unavailable" } });
-    expect((await check({ image, ...halifax })).status).toBe(200);
+
+    const result = await check({ image, ...halifax });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ saved: false, rules: serverExtraction.rules });
+    expect(mocks.insert).not.toHaveBeenCalled();
+  });
+
+  it("returns the answer and reports that no photo was saved when the insert fails", async () => {
+    mocks.insert.mockResolvedValue({ error: { code: "08006" } });
+
+    const result = await check({ image, ...halifax });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ saved: false, rules: serverExtraction.rules });
+    expect(mocks.remove).toHaveBeenCalledWith([mocks.upload.mock.calls[0][0]]);
   });
 });
 

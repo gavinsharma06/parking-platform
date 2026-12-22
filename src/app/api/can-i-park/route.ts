@@ -47,17 +47,16 @@ export async function POST(req: NextRequest) {
   // ── Plain-language answer ──────────────────────────────────────────────────
   const { answer, can_park } = generateAnswer(parsed.rules, new Date());
 
-  // ── Save to sign_submissions (same pipeline as manual submit) ──────────────
-  // Only when a location was sent. Non-fatal: the user still gets their answer
-  // when the save fails.
+  let saved = false;
   if (location) {
-    await saveSignSubmission({
+    const result = await saveSignSubmission({
       imageBase64: base64Data,
       ...location,
       deviceMetadata: { source: "quick_check", capturedAt: new Date().toISOString() },
       extracted: parsed,
     });
+    saved = result.ok;
   }
 
-  return NextResponse.json({ answer, can_park, rules: parsed.rules, confidence: parsed.confidence });
+  return NextResponse.json({ answer, can_park, rules: parsed.rules, confidence: parsed.confidence, saved });
 }
