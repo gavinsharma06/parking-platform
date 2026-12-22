@@ -93,7 +93,21 @@ export default function SignCapture() {
     }
   }, []);
 
-  // ── Step 2: capture photo + get location ──────────────────────────────────
+  const locate = useCallback(async () => {
+    setError(null);
+    setStatus("locating");
+
+    try {
+      const watch = watchRef.current ?? startLocationWatch();
+      watchRef.current = watch;
+      setLocation(await watch.settle());
+    } catch (e) {
+      setError(locationErrorMessage(e));
+    } finally {
+      stopLocationWatch();
+      setStatus("ready");
+    }
+  }, []);
 
   const captureAndLocate = useCallback(async () => {
     const video = videoRef.current;
@@ -101,60 +115,31 @@ export default function SignCapture() {
 
     const canvas = captureVideoFrame(video);
     stopStream();
+    setStatus("locating");
 
     const blob = await new Promise<Blob | null>((res) =>
       canvas.toBlob(res, CAPTURE_MIME_TYPE, CAPTURE_JPEG_QUALITY),
     );
-    if (!blob) { setError("Failed to capture photo. Please try again."); setStatus("idle"); return; }
+    if (!blob) {
+      stopLocationWatch();
+      setError("Failed to capture photo. Please try again.");
+      setStatus("idle");
+      return;
+    }
 
     const base64     = canvas.toDataURL(CAPTURE_MIME_TYPE, CAPTURE_JPEG_QUALITY).split(",")[1];
     const previewUrl = URL.createObjectURL(blob);
 
     setPhoto({ previewUrl, base64 });
-    setStatus("locating");
-    setError(null);
+    await locate();
+  }, [locate]);
 
-    // Use the best reading from while the camera was open, waiting a little
-    // longer if the GPS has not settled yet.
-    const watch = watchRef.current ?? startLocationWatch();
-    watchRef.current = watch;
-    try {
-      setLocation(await watch.settle());
-      setStatus("ready");
-    } catch (e) {
-      URL.revokeObjectURL(previewUrl);
-      setPhoto(null);
-      setStatus("idle");
-      setError(locationErrorMessage(e));
-    } finally {
-      stopLocationWatch();
-    }
-  }, []);
-
-  // ── Step 3: retake, or try again for a more accurate location ─────────────
 
   const retake = useCallback(() => {
     if (photo) URL.revokeObjectURL(photo.previewUrl);
     setPhoto(null); setLocation(null); setExtracted(null); setError(null);
     openCamera();
   }, [photo, openCamera]);
-
-  const retryLocation = useCallback(async () => {
-    setError(null);
-    setStatus("locating");
-    stopLocationWatch();
-    const watch = startLocationWatch();
-    watchRef.current = watch;
-    try {
-      setLocation(await watch.settle());
-    } catch (e) {
-      // Keep the photo and the earlier reading; the person can still submit.
-      setError(locationErrorMessage(e));
-    } finally {
-      stopLocationWatch();
-      setStatus("ready");
-    }
-  }, []);
 
   // ── Step 4: submit - the server reads the sign and stores the submission ──
 
@@ -294,7 +279,7 @@ export default function SignCapture() {
 
       {/* ── Error ─────────────────────────────────────────────────────────── */}
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
         </div>
       )}
@@ -318,7 +303,7 @@ export default function SignCapture() {
             buildings, then try again. You can still submit as it is.
           </p>
           <button
-            onClick={retryLocation}
+            onClick={locate}
             className="mt-3 rounded-full border border-amber-300 bg-white px-4 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
           >
             Try location again
@@ -354,10 +339,10 @@ export default function SignCapture() {
             Retake
           </button>
           <button
-            onClick={submit}
+            onClick={location ? submit : locate}
             className="flex-2 rounded-full bg-indigo-600 py-3 text-sm font-semibold text-white hover:bg-indigo-700"
           >
-            Submit
+            {location ? "Submit" : "Try location again"}
           </button>
         </div>
       )}
