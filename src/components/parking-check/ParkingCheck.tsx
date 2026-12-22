@@ -15,6 +15,7 @@ interface Result {
   can_park: boolean | null;
   rules: ParkingRule[];
   confidence: number;
+  saved: boolean;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -39,7 +40,6 @@ export default function ParkingCheck() {
   const [status,  setStatus]  = useState<Status>("idle");
   const [result,  setResult]  = useState<Result | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
-  const [saved,   setSaved]   = useState(false);   // whether it reached sign_submissions
   const [error,   setError]   = useState<string | null>(null);
 
   useEffect(() => () => stopStream(), []);
@@ -54,7 +54,6 @@ export default function ParkingCheck() {
   const openCamera = useCallback(async () => {
     setError(null);
     setResult(null);
-    setSaved(false);
     setStatus("camera");
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("insecure-context");
@@ -111,7 +110,6 @@ export default function ParkingCheck() {
       if (!res.ok) throw new Error(data.error ?? `Error ${res.status}`);
 
       setResult(data as Result);
-      setSaved(location !== null);
       setStatus("result");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong. Try again.");
@@ -126,7 +124,6 @@ export default function ParkingCheck() {
     setStatus("idle");
     setResult(null);
     setPreview(null);
-    setSaved(false);
     setError(null);
   }, []);
 
@@ -172,9 +169,7 @@ export default function ParkingCheck() {
 
         {/* Contribution note */}
         <p className="text-center text-xs text-gray-400">
-          {saved
-            ? "Your photo was saved and will help improve the parking map."
-            : "Location unavailable - answer shown but photo not saved to map."}
+          {result.saved ? "Your photo was saved for review." : "Your photo was not saved."}
         </p>
 
         {/* Rules breakdown */}
